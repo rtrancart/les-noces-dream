@@ -28,6 +28,8 @@ const BUDGET_MS = 50_000;
 const MAX_HOPS = 400;
 const BATCH_SIZE = 10;
 const COOLDOWN_MS = 1_500;
+/** Étape embeddings de fin de nuit : 200 fiches maximum. */
+const PLAFOND_EMBEDDINGS_NUIT = 200;
 /** Filet de sécurité : snapshots de plus de 30 jours, 100 max par nuit (le socle est rafraîchi chaque nuit en plus). */
 const LOT_AGE = 100;
 const SEUIL_AGE = "30 days";
@@ -236,6 +238,16 @@ Deno.serve(async (req) => {
         .select("id", { count: "exact", head: true })
         .eq("statut", "a_traiter");
       journal(motif!, count ?? 0);
+      // Étape à part, après la chaîne de rendu et hors verrou : dépilage borné de la file
+      // embeddings_a_recalculer (tags_ia + embedding), avec sa propre chaîne et son propre bilan.
+      if (!dejaActive && !verrouPerdu) {
+        const embed = fetch(`${supabaseUrl}/functions/v1/traiter-file-embeddings`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${serviceRoleKey}` },
+          body: JSON.stringify({ plafond: PLAFOND_EMBEDDINGS_NUIT, origine: "nuit" }),
+        }).then((r) => r.body?.cancel(), (e) => console.error("[cron-prerender-nightly] étape embeddings non lancée", e));
+        if (typeof EdgeRuntime !== "undefined") EdgeRuntime.waitUntil(embed); else await embed;
+      }
     }
 
     return json({

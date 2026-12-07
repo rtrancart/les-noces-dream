@@ -19,7 +19,17 @@ const AMBIANCES = [
 const ETIQUETTES_FIXES = ["Éco-responsable"];
 const MAX_TAGS = 12;
 
-const Body = z.object({ test_ids: z.array(z.string().uuid()).max(50).optional() });
+const Body = z.object({
+  test_ids: z.array(z.string().uuid()).max(50).optional(),
+  // Chaîne bornée : plafond de fiches, puis auto-relance séquentielle jusqu'au plafond ou file vide.
+  plafond: z.number().int().min(1).max(5000).optional(),
+  origine: z.string().max(40).optional(),
+  hop: z.number().int().min(0).optional(),
+  cumul: z.object({ traitees: z.number(), err_anthropic: z.number(), err_mistral: z.number(), sans_tags: z.number(), ignorees: z.number() }).optional(),
+});
+const MAX_HOPS = 250;
+const COOLDOWN_MS = 2000;
+declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void } | undefined;
 const json = (d: unknown, s = 200) =>
   new Response(JSON.stringify(d), { status: s, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 
@@ -57,6 +67,10 @@ Deno.serve(async (req) => {
   const parsed = Body.safeParse(await req.json().catch(() => ({})));
   if (!parsed.success) return json({ error: parsed.error.flatten().fieldErrors }, 400);
   const testIds = parsed.data.test_ids;
+  const plafond = testIds ? undefined : parsed.data.plafond;
+  const hop = parsed.data.hop ?? 0;
+  const origine = parsed.data.origine ?? "manuel";
+  const cumul = parsed.data.cumul ?? { traitees: 0, err_anthropic: 0, err_mistral: 0, sans_tags: 0, ignorees: 0 };
 
   const anthKey = Deno.env.get("ANTHROPIC_API_KEY");
   const mistralKey = Deno.env.get("MISTRAL_API_KEY");
@@ -66,10 +80,19 @@ Deno.serve(async (req) => {
   let ids: string[];
   if (testIds) ids = testIds;
   else {
-    const { data } = await db.from("embeddings_a_recalculer").select("prestataire_id").order("demande_le").limit(LOT);
+    const { data } = await db.from("embeddings_a_recalculer").select("prestataire_id").order("demande_le")
+      .limit(plafond ? Math.max(1, Math.min(LOT, plafond - cumul.traitees)) : LOT);
     ids = (data ?? []).map((x: { prestataire_id: string }) => x.prestataire_id);
   }
-  if (!ids.length) return json({ resultats: [] });
+  const bilan = async (motif: string) => {
+    const { count } = await db.from("embeddings_a_recalculer").select("prestataire_id", { count: "exact", head: true });
+    console.log(`[traiter-file-embeddings] BILAN ${origine} — fiches_traitees=${cumul.traitees} erreurs_anthropic=${cumul.err_anthropic} erreurs_mistral=${cumul.err_mistral} sans_tags=${cumul.sans_tags} ignorees=${cumul.ignorees} sauts=${hop + 1} reste_en_file=${count ?? "?"} arret=${motif}`);
+    return count ?? 0;
+  };
+  if (!ids.length) {
+    if (plafond) await bilan("file_vide");
+    return json({ resultats: [], cumul });
+  }
 
   const { data: fiches, error: fErr } = await db.from("prestataires")
     .select("id, nom_commercial, statut, description, description_courte, champs_specifiques, tags, ville, categorie_mere_id, categorie_fille_id, sources_hash, tags_ia, tags_ia_hash, embedding_hash")
@@ -170,8 +193,39 @@ Deno.serve(async (req) => {
     } catch (e) {
       const usage = (e as { usage?: string }).usage ?? "embedding";
       await log({ usage, provider: usage === "tags_ia" ? "anthropic" : "mistral", model: usage === "tags_ia" ? CLAUDE_MODEL : EMBED_MODEL, prestataire_id: f.id, statut: "erreur", erreur: String((e as Error).message).slice(0, 1000) });
-      resultats.push({ ...res, erreur: (e as Error).message });
+      resultats.push({ ...res, erreur: (e as Error).message, usage_erreur: usage });
     }
   }
-  return json({ resultats });
+  let lotOk = 0;
+  for (const r of resultats as Record<string, unknown>[]) {
+    if (r.ignore) { cumul.ignorees++; continue; }
+    if (r.erreur) { if (r.usage_erreur === "tags_ia") cumul.err_anthropic++; else cumul.err_mistral++; continue; }
+    lotOk++; cumul.traitees++;
+    if (Array.isArray(r.tags_ia) && r.tags_ia.length === 0) cumul.sans_tags++;
+  }
+  if (plafond) {
+    let motif: string | null = null;
+    if (cumul.traitees >= plafond) motif = "plafond";
+    else if (lotOk === 0) motif = "lot_sans_succes";
+    else if (hop + 1 >= MAX_HOPS) motif = "max_hops";
+    if (motif) await bilan(motif);
+    else {
+      const suite = (async () => {
+        await new Promise((r) => setTimeout(r, COOLDOWN_MS));
+        try {
+          const res = await fetch(`${url}/functions/v1/traiter-file-embeddings`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Authorization: `Bearer ${serviceKey}` },
+            body: JSON.stringify({ plafond, origine, hop: hop + 1, cumul }),
+          });
+          await res.body?.cancel();
+        } catch (e) {
+          console.error("[traiter-file-embeddings] relance échouée", e);
+          await bilan("relance_echouee");
+        }
+      })();
+      if (typeof EdgeRuntime !== "undefined") EdgeRuntime.waitUntil(suite); else await suite;
+    }
+  }
+  return json({ resultats, cumul, hop });
 });
