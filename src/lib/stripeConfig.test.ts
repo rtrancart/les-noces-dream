@@ -1,11 +1,11 @@
 import { describe, it, expect, beforeEach } from "vitest";
+import * as stripeConfig from "../../supabase/functions/_shared/stripe-config";
 import {
   computeChangeType,
   planKey,
   planToPriceId,
   planToPricePromo,
   priceIdToPlan,
-  PROMO_END_DATE_ISO,
   type Formule,
   type Periodicite,
 } from "../../supabase/functions/_shared/stripe-config";
@@ -113,8 +113,7 @@ describe("résolution des price_ids", () => {
     expect(planKey("premium", "annuel")).toBe("premium_annuel");
   });
 
-  it("expose la date butoir de l'offre de lancement", () => {
-    expect(PROMO_END_DATE_ISO).toBe("2026-12-31T23:59:59Z");
-    expect(new Date(PROMO_END_DATE_ISO).getTime()).toBeGreaterThan(0);
+  it("ne porte aucune date de fin d'offre : seule get_promo_eligibility décide", () => {
+    expect("PROMO_END_DATE_ISO" in stripeConfig).toBe(false);
   });
 });

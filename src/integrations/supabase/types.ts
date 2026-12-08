@@ -353,6 +353,80 @@ export type Database = {
           },
         ]
       }
+      backup_charte_promo_20261208: {
+        Row: {
+          abonnement_id: string | null
+          abonnement_updated_at: string | null
+          charte_exemptee_jusqua: string | null
+          charte_signee_le: string | null
+          compte_active_le: string | null
+          fin_essai_le: string | null
+          magic_link_envoye_le: string | null
+          origine: Database["public"]["Enums"]["origine_prestataire"] | null
+          prestataire_id: string
+          prestataire_updated_at: string | null
+          sauvegarde_le: string | null
+          statut: Database["public"]["Enums"]["statut_prestataire"] | null
+          statut_abonnement:
+            | Database["public"]["Enums"]["statut_abonnement"]
+            | null
+        }
+        ComputedFields: never
+        Insert: {
+          abonnement_id?: string | null
+          abonnement_updated_at?: string | null
+          charte_exemptee_jusqua?: string | null
+          charte_signee_le?: string | null
+          compte_active_le?: string | null
+          fin_essai_le?: string | null
+          magic_link_envoye_le?: string | null
+          origine?: Database["public"]["Enums"]["origine_prestataire"] | null
+          prestataire_id: string
+          prestataire_updated_at?: string | null
+          sauvegarde_le?: string | null
+          statut?: Database["public"]["Enums"]["statut_prestataire"] | null
+          statut_abonnement?:
+            | Database["public"]["Enums"]["statut_abonnement"]
+            | null
+        }
+        Update: {
+          abonnement_id?: string | null
+          abonnement_updated_at?: string | null
+          charte_exemptee_jusqua?: string | null
+          charte_signee_le?: string | null
+          compte_active_le?: string | null
+          fin_essai_le?: string | null
+          magic_link_envoye_le?: string | null
+          origine?: Database["public"]["Enums"]["origine_prestataire"] | null
+          prestataire_id?: string
+          prestataire_updated_at?: string | null
+          sauvegarde_le?: string | null
+          statut?: Database["public"]["Enums"]["statut_prestataire"] | null
+          statut_abonnement?:
+            | Database["public"]["Enums"]["statut_abonnement"]
+            | null
+        }
+        Relationships: []
+      }
+      backup_charte_promo_20261208_code: {
+        Row: {
+          definition: string
+          nom: string
+          sauvegarde_le: string
+        }
+        ComputedFields: never
+        Insert: {
+          definition: string
+          nom: string
+          sauvegarde_le?: string
+        }
+        Update: {
+          definition?: string
+          nom?: string
+          sauvegarde_le?: string
+        }
+        Relationships: []
+      }
       bibliotheque_polices: {
         Row: {
           actif: boolean

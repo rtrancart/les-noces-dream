@@ -62,8 +62,8 @@ export function stripeWebhookSecret(): string {
   return envForMode("STRIPE_WEBHOOK_SECRET");
 }
 
-/** Fin globale de l'offre de lancement (garde-fou côté code). */
-export const PROMO_END_DATE_ISO = "2026-12-31T23:59:59Z";
+// Aucune date de fin d'offre ici : l'éligibilité et la date limite de l'offre de
+// lancement viennent uniquement de la fonction SQL get_promo_eligibility (par prestataire).
 
 /** Durée de la phase promotionnelle, en mois. */
 export const PROMO_DUREE_MOIS = 12;
