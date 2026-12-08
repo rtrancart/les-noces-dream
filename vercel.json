@@ -11,6 +11,16 @@
       "permanent": true
     },
     {
+      "source": "/prestataire/pret-a-aimer-2",
+      "destination": "/prestataire/pret-a-aimer",
+      "permanent": true
+    },
+    {
+      "source": "/prestataire/octa-joaillier",
+      "destination": "/prestataire/octa-joaillerie",
+      "permanent": true
+    },
+    {
       "source": "/recherche",
       "has": [
         {
