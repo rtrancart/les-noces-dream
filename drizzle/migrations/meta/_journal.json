@@ -260,6 +260,13 @@
       "when": 1796941738095,
       "tag": "0036_photos_a_mesurer_actifs_d_abord",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1796945253810,
+      "tag": "0037_prerender_snapshot_version_3_galerie",
+      "breakpoints": true
     }
   ]
 }

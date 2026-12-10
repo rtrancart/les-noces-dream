@@ -59,6 +59,7 @@
 
 ## Dimensions des photos prestataire
 - [x] Table prestataires_photos_dimensions, enregistrement à l'envoi (espace pro + back-office), règles d'envoi alignées
-- [ ] Rattrapage des photos existantes (fonction rattrapage-dimensions-photos prête, à lancer sur accord de Rodolphe)
+- [x] Rattrapage des photos existantes : 12 696 mesurées, 3 abandonnées (Unsplash 404, fiches suspendues)
 - [x] Galerie de la fiche refaite (scène + vignettes, carrousel mobile, aucun recadrage)
-- [ ] Après validation du rendu par Rodolphe : incrémenter prerender_snapshot_version() (recapture de toutes les fiches)
+- [x] prerender_snapshot_version() = 3 (recapture par la tâche de nuit ; le site doit être publié avant)
+- [ ] En attente de décision de Rodolphe : règles d'envoi sur le formulaire de création de fiche ; liste admin « Photos sous 800×600 » ; cartes « Prestataires similaires » encore recadrées ; décalage du pied de page sur mobile

@@ -4,8 +4,9 @@ import { cn } from "@/lib/utils";
 import { getImageUrl } from "@/lib/images";
 import { supabase } from "@/integrations/supabase/client";
 
-// Règle absolue : aucune photo recadrée ni déformée. Toutes les images sont en
-// object-contain ; le cadrage ne vient jamais du serveur (resize=contain).
+// Règle absolue : aucune photo recadrée ni déformée, aucune petite photo agrandie.
+// Les images sont en object-scale-down (object-contain sans agrandissement) ;
+// le cadrage ne vient jamais du serveur (resize=contain). Jamais d'object-cover.
 
 interface Props {
   prestataireId?: string;
@@ -22,15 +23,6 @@ interface Dimensions {
 }
 
 const HAUTEUR_VIGNETTE = 110;
-
-/** Repli sans dimensions stockées : le fichier reçu n'est jamais agrandi par le serveur. */
-function plafonnerALaTailleRecue(e: React.SyntheticEvent<HTMLImageElement>) {
-  const img = e.currentTarget;
-  if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-    img.style.maxWidth = `${img.naturalWidth}px`;
-    img.style.maxHeight = `${img.naturalHeight}px`;
-  }
-}
 const MAX_POINTS = 7;
 
 /** Dimensions natives connues des photos de la fiche (vide tant qu'elles ne sont pas mesurées). */
@@ -159,13 +151,12 @@ export default function FicheGalerie({ prestataireId, photoUrl, galerie, nom, ma
   }
 
   const actif = Math.min(current, total - 1);
-  // width/height réservent la place ; max-width/max-height interdisent d'agrandir
-  // une petite photo au-delà de sa taille réelle (object-contain la centre).
+  // width/height viennent des dimensions stockées. Le cadre de l'image ne change
+  // jamais de taille (aucun décalage) ; object-scale-down = object-contain qui
+  // n'agrandit pas une petite photo au-delà de sa taille réelle. Jamais de recadrage.
   const attributsTaille = (url: string) => {
     const d = dimensions[url];
-    return d
-      ? { width: d.largeur, height: d.hauteur, style: { maxWidth: d.largeur, maxHeight: d.hauteur } }
-      : { onLoad: plafonnerALaTailleRecue };
+    return d ? { width: d.largeur, height: d.hauteur } : {};
   };
 
   // Points de position : fenêtre glissante quand il y a beaucoup de photos.
@@ -204,7 +195,7 @@ export default function FicheGalerie({ prestataireId, photoUrl, galerie, nom, ma
                   loading={i === 0 ? "eager" : "lazy"}
                   fetchPriority={i === 0 ? "high" : undefined}
                   decoding="async"
-                  className="h-full w-full object-contain"
+                  className="h-full w-full object-scale-down"
                 />
               </button>
             ))}
@@ -263,7 +254,7 @@ export default function FicheGalerie({ prestataireId, photoUrl, galerie, nom, ma
             loading={actif === 0 ? "eager" : "lazy"}
             fetchPriority={actif === 0 ? "high" : undefined}
             decoding="async"
-            className="h-full w-full object-contain"
+            className="h-full w-full object-scale-down"
           />
         </button>
 
@@ -292,13 +283,11 @@ export default function FicheGalerie({ prestataireId, photoUrl, galerie, nom, ma
                     <img
                       src={getImageUrl(url, "vignette")}
                       alt=""
-                      {...(d
-                        ? { width: d.largeur, height: d.hauteur, style: { maxWidth: d.largeur, maxHeight: d.hauteur } }
-                        : {})}
+                      {...(d ? { width: d.largeur, height: d.hauteur } : {})}
                       loading="lazy"
                       decoding="async"
                       onLoad={mesurerBandeau}
-                      className={cn("h-full object-contain", d ? "w-full" : "w-auto max-w-none")}
+                      className={cn("h-full", d ? "w-full object-scale-down" : "w-auto max-w-none object-contain")}
                     />
                     {i === actif && (
                       <span
@@ -373,7 +362,7 @@ export default function FicheGalerie({ prestataireId, photoUrl, galerie, nom, ma
             loading="eager"
             decoding="async"
             onClick={(e) => e.stopPropagation()}
-            className="max-h-[90vh] max-w-[90vw] object-contain"
+            className="max-h-[90vh] max-w-[90vw] object-scale-down"
           />
           {total > 1 && (
             <button
