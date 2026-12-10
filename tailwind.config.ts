@@ -71,6 +71,8 @@ export default {
           filet: "hsl(var(--atelier-filet))",
         },
         champagne: "hsl(var(--champagne))",
+        "galerie-fond": "hsl(var(--galerie-fond))",
+        "galerie-contour": "hsl(var(--galerie-contour))",
         "bleu-petrole": "hsl(var(--bleu-petrole))",
         terracotta: "hsl(var(--terracotta))",
         sauge: "hsl(var(--sauge))",

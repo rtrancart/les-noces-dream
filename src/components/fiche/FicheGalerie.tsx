@@ -1,9 +1,14 @@
-import { useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { getImageUrl } from "@/lib/images";
+import { supabase } from "@/integrations/supabase/client";
+
+// Règle absolue : aucune photo recadrée ni déformée. Toutes les images sont en
+// object-contain ; le cadrage ne vient jamais du serveur (resize=contain).
 
 interface Props {
+  prestataireId?: string;
   photoUrl: string | null;
   galerie: string[];
   nom: string;
@@ -11,17 +16,124 @@ interface Props {
   maxPhotos?: number;
 }
 
-export default function FicheGalerie({ photoUrl, galerie, nom, maxPhotos }: Props) {
-  const dedup = Array.from(new Set([photoUrl, ...galerie].filter(Boolean) as string[]));
-  const rawImages = maxPhotos ? dedup.slice(0, maxPhotos) : dedup;
-  // Premier visuel = LCP (preset cover), les suivants en thumb
-  const images = rawImages.map((img, i) => getImageUrl(img, i === 0 ? "cover" : "thumb"));
-  // URLs pleine résolution pour la lightbox
-  const fullImages = rawImages.map((img) => getImageUrl(img, "full"));
-  const [current, setCurrent] = useState(0);
+interface Dimensions {
+  largeur: number;
+  hauteur: number;
+}
+
+const HAUTEUR_VIGNETTE = 110;
+const MAX_POINTS = 7;
+
+/** Dimensions natives connues des photos de la fiche (vide tant qu'elles ne sont pas mesurées). */
+function useDimensionsPhotos(prestataireId: string | undefined) {
+  const [dimensions, setDimensions] = useState<Record<string, Dimensions>>({});
+
+  useEffect(() => {
+    if (!prestataireId) return;
+    let actif = true;
+    supabase
+      .from("prestataires_photos_dimensions")
+      .select("url, largeur, hauteur")
+      .eq("prestataire_id", prestataireId)
+      .then(({ data }) => {
+        if (!actif || !data) return;
+        const map: Record<string, Dimensions> = {};
+        for (const d of data) {
+          if (d.largeur && d.hauteur) map[d.url] = { largeur: d.largeur, hauteur: d.hauteur };
+        }
+        setDimensions(map);
+      });
+    return () => {
+      actif = false;
+    };
+  }, [prestataireId]);
+
+  return dimensions;
+}
+
+export default function FicheGalerie({ prestataireId, photoUrl, galerie, nom, maxPhotos }: Props) {
+  const photos = useMemo(() => {
+    const dedup = Array.from(new Set([photoUrl, ...galerie].filter(Boolean) as string[]));
+    return maxPhotos ? dedup.slice(0, maxPhotos) : dedup;
+  }, [photoUrl, galerie, maxPhotos]);
+  const total = photos.length;
+
+  const dimensions = useDimensionsPhotos(prestataireId);
+  const [current, setCurrent] = useState(0); // photo de la scène (ordinateur)
+  const [slide, setSlide] = useState(0); // photo visible du carrousel (mobile)
   const [lightbox, setLightbox] = useState<number | null>(null);
 
-  if (images.length === 0) {
+  const bandeauRef = useRef<HTMLDivElement>(null);
+  const carrouselRef = useRef<HTMLDivElement>(null);
+  const fermerRef = useRef<HTMLButtonElement>(null);
+  const retourFocusRef = useRef<HTMLElement | null>(null);
+  const [debord, setDebord] = useState({ gauche: false, droite: false });
+
+  // ── Bandeau de vignettes : flèches seulement si le contenu déborde ────────
+  const mesurerBandeau = useCallback(() => {
+    const el = bandeauRef.current;
+    if (!el) return;
+    setDebord({
+      gauche: el.scrollLeft > 4,
+      droite: el.scrollLeft + el.clientWidth < el.scrollWidth - 4,
+    });
+  }, []);
+
+  useEffect(() => {
+    const el = bandeauRef.current;
+    if (!el) return;
+    mesurerBandeau();
+    const observer = new ResizeObserver(mesurerBandeau);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [mesurerBandeau, total, dimensions]);
+
+  const defilerBandeau = (sens: 1 | -1) => {
+    const el = bandeauRef.current;
+    if (el) el.scrollBy({ left: sens * el.clientWidth * 0.8, behavior: "smooth" });
+  };
+
+  // ── Carrousel mobile ──────────────────────────────────────────────────────
+  const surDefilementCarrousel = () => {
+    const el = carrouselRef.current;
+    if (!el || el.clientWidth === 0) return;
+    setSlide(Math.min(total - 1, Math.max(0, Math.round(el.scrollLeft / el.clientWidth))));
+  };
+
+  const allerAuSlide = (index: number) => {
+    const el = carrouselRef.current;
+    if (el) el.scrollTo({ left: index * el.clientWidth, behavior: "smooth" });
+  };
+
+  // ── Lightbox : clavier, focus, défilement de la page bloqué ───────────────
+  const ouvrirLightbox = (index: number) => {
+    retourFocusRef.current = document.activeElement as HTMLElement | null;
+    setLightbox(index);
+  };
+  const fermerLightbox = useCallback(() => {
+    setLightbox(null);
+    retourFocusRef.current?.focus?.();
+  }, []);
+
+  const ouverte = lightbox !== null;
+  useEffect(() => {
+    if (!ouverte) return;
+    const surTouche = (e: KeyboardEvent) => {
+      if (e.key === "Escape") fermerLightbox();
+      else if (e.key === "ArrowLeft") setLightbox((i) => (i === null ? i : (i - 1 + total) % total));
+      else if (e.key === "ArrowRight") setLightbox((i) => (i === null ? i : (i + 1) % total));
+    };
+    document.addEventListener("keydown", surTouche);
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    fermerRef.current?.focus();
+    return () => {
+      document.removeEventListener("keydown", surTouche);
+      document.body.style.overflow = overflow;
+    };
+  }, [ouverte, total, fermerLightbox]);
+
+  if (total === 0) {
     return (
       <div className="aspect-[16/9] md:aspect-[2/1] bg-secondary/30 rounded-xl flex items-center justify-center">
         <span className="text-muted-foreground text-sm">Aucune photo</span>
@@ -29,108 +141,232 @@ export default function FicheGalerie({ photoUrl, galerie, nom, maxPhotos }: Prop
     );
   }
 
-  const prev = () => setCurrent((c) => (c - 1 + images.length) % images.length);
-  const next = () => setCurrent((c) => (c + 1) % images.length);
+  const actif = Math.min(current, total - 1);
+  const attributsTaille = (url: string) => {
+    const d = dimensions[url];
+    return d ? { width: d.largeur, height: d.hauteur } : {};
+  };
+
+  // Points de position : fenêtre glissante quand il y a beaucoup de photos.
+  const debutPoints = Math.max(0, Math.min(slide - Math.floor(MAX_POINTS / 2), total - MAX_POINTS));
+  const points = Array.from({ length: Math.min(total, MAX_POINTS) }, (_, i) => debutPoints + i);
+
+  const sansBarre = "[scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden";
+  const boutonRond =
+    "flex h-11 w-11 items-center justify-center rounded-full bg-background/90 text-foreground shadow-md transition-colors hover:bg-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
   return (
     <>
-      {/* Mobile: square grid gallery */}
-      <div className="md:hidden">
-        <div className="grid grid-cols-3 gap-1 rounded-xl overflow-hidden">
-          {images.slice(0, 6).map((img, i) => (
-            <div key={i} className="relative aspect-square">
-              <img
-                src={img}
-                alt={`${nom} - photo ${i + 1}`}
-                className="w-full h-full object-cover cursor-pointer"
-                loading={i === 0 ? "eager" : "lazy"}
-                fetchPriority={i === 0 ? "high" : "auto"}
-                decoding="async"
-                onClick={() => setLightbox(i)}
-              />
-              {i === 5 && images.length > 6 && (
+      {/* ── Mobile : carrousel 4/3 pleine largeur ─────────────────────────── */}
+      <div className="md:hidden -mx-4">
+        <div className="relative">
+          <div
+            ref={carrouselRef}
+            onScroll={surDefilementCarrousel}
+            className={cn(
+              "flex aspect-[4/3] w-full snap-x snap-mandatory overflow-x-auto overscroll-x-contain bg-galerie-fond",
+              sansBarre,
+            )}
+          >
+            {photos.map((url, i) => (
+              <button
+                key={url}
+                type="button"
+                onClick={() => ouvrirLightbox(i)}
+                aria-label={`Agrandir la photo ${i + 1} sur ${total}`}
+                className="h-full w-full shrink-0 snap-center"
+              >
+                <img
+                  src={getImageUrl(url, "cover")}
+                  alt={`${nom} - photo ${i + 1}`}
+                  {...attributsTaille(url)}
+                  loading={i === 0 ? "eager" : "lazy"}
+                  fetchPriority={i === 0 ? "high" : undefined}
+                  decoding="async"
+                  className="h-full w-full object-contain"
+                />
+              </button>
+            ))}
+          </div>
+
+          {total > 1 && (
+            <>
+              <div
+                aria-live="polite"
+                className="pointer-events-none absolute right-3 top-3 rounded-full bg-foreground/70 px-2.5 py-1 font-sans text-xs font-medium text-background"
+              >
+                {slide + 1} / {total}
+              </div>
+              {slide < total - 1 && (
                 <button
-                  onClick={() => setLightbox(6)}
-                  className="absolute inset-0 bg-black/50 flex items-center justify-center text-white font-medium text-sm"
+                  type="button"
+                  onClick={() => allerAuSlide(slide + 1)}
+                  aria-label="Photo suivante"
+                  className={cn(boutonRond, "absolute right-3 top-1/2 -translate-y-1/2")}
                 >
-                  +{images.length - 6}
+                  <ChevronRight size={22} />
                 </button>
               )}
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* Desktop: grid */}
-      <div className="hidden md:grid gap-2 rounded-xl overflow-hidden" style={{
-        gridTemplateColumns: images.length >= 3 ? "2fr 1fr" : "1fr",
-        gridTemplateRows: images.length >= 3 ? "1fr 1fr" : "auto",
-        maxHeight: "480px",
-      }}>
-        <img
-          src={images[0]}
-          alt={`${nom} - photo 1`}
-          loading="eager"
-          fetchPriority="high"
-          decoding="async"
-          className={cn(
-            "w-full h-full object-cover cursor-pointer",
-            images.length >= 3 && "row-span-2"
+            </>
           )}
-          style={{ maxHeight: "480px" }}
-          onClick={() => setLightbox(0)}
-        />
-        {images.slice(1, 3).map((img, i) => (
-          <img
-            key={i}
-            src={img}
-            alt={`${nom} - photo ${i + 2}`}
-            loading="lazy"
-            decoding="async"
-            className="w-full h-full object-cover cursor-pointer"
-            onClick={() => setLightbox(i + 1)}
-          />
-        ))}
-        {images.length > 3 && (
-          <button
-            onClick={() => setLightbox(3)}
-            className="absolute bottom-3 right-3 bg-card/90 backdrop-blur-sm px-3 py-1.5 rounded-full text-sm font-medium shadow-soft"
-          >
-            +{images.length - 3} photos
-          </button>
+        </div>
+
+        {total > 1 && (
+          <div aria-hidden className="mt-3 flex items-center justify-center gap-1.5">
+            {points.map((i) => (
+              <span
+                key={i}
+                className={cn(
+                  "h-1.5 rounded-full transition-all",
+                  i === slide ? "w-4 bg-galerie-contour" : "w-1.5 bg-galerie-contour/25",
+                )}
+              />
+            ))}
+          </div>
         )}
       </div>
 
-      {/* Lightbox */}
+      {/* ── Ordinateur : scène + bandeau de vignettes ─────────────────────── */}
+      <div className="hidden md:block">
+        <button
+          type="button"
+          onClick={() => ouvrirLightbox(actif)}
+          aria-label={`Agrandir la photo ${actif + 1} sur ${total}`}
+          className="flex h-[460px] w-full cursor-zoom-in items-center justify-center overflow-hidden rounded-xl bg-galerie-fond focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+        >
+          <img
+            key={photos[actif]}
+            src={getImageUrl(photos[actif], "cover")}
+            alt={`${nom} - photo ${actif + 1}`}
+            {...attributsTaille(photos[actif])}
+            loading={actif === 0 ? "eager" : "lazy"}
+            fetchPriority={actif === 0 ? "high" : undefined}
+            decoding="async"
+            className="h-full w-full object-contain"
+          />
+        </button>
+
+        {total > 1 && (
+          <div className="relative mt-2">
+            <div
+              ref={bandeauRef}
+              onScroll={mesurerBandeau}
+              className={cn("flex snap-x gap-2 overflow-x-auto scroll-smooth", sansBarre)}
+            >
+              {photos.map((url, i) => {
+                const d = dimensions[url];
+                return (
+                  <button
+                    key={url}
+                    type="button"
+                    onClick={() => setCurrent(i)}
+                    aria-label={`Photo ${i + 1} sur ${total}`}
+                    aria-current={i === actif ? "true" : undefined}
+                    style={{
+                      height: HAUTEUR_VIGNETTE,
+                      width: d ? Math.round((HAUTEUR_VIGNETTE * d.largeur) / d.hauteur) : undefined,
+                    }}
+                    className="relative shrink-0 snap-start overflow-hidden rounded-md bg-galerie-fond focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                  >
+                    <img
+                      src={getImageUrl(url, "vignette")}
+                      alt=""
+                      {...(d ? { width: d.largeur, height: d.hauteur } : {})}
+                      loading="lazy"
+                      decoding="async"
+                      onLoad={mesurerBandeau}
+                      className={cn("h-full object-contain", d ? "w-full" : "w-auto max-w-none")}
+                    />
+                    {i === actif && (
+                      <span
+                        aria-hidden
+                        className="pointer-events-none absolute inset-0 rounded-md border-[3px] border-galerie-contour"
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {debord.gauche && (
+              <button
+                type="button"
+                onClick={() => defilerBandeau(-1)}
+                aria-label="Vignettes précédentes"
+                className={cn(boutonRond, "absolute left-2 top-1/2 -translate-y-1/2")}
+              >
+                <ChevronLeft size={22} />
+              </button>
+            )}
+            {debord.droite && (
+              <button
+                type="button"
+                onClick={() => defilerBandeau(1)}
+                aria-label="Vignettes suivantes"
+                className={cn(boutonRond, "absolute right-2 top-1/2 -translate-y-1/2")}
+              >
+                <ChevronRight size={22} />
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* ── Lightbox ──────────────────────────────────────────────────────── */}
       {lightbox !== null && (
-        <div className="fixed inset-0 z-[100] bg-black/95 flex items-center justify-center">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Photos de ${nom}`}
+          className="fixed inset-0 z-[100] bg-black/95 flex items-center justify-center"
+          onClick={fermerLightbox}
+        >
           <button
-            onClick={() => setLightbox(null)}
-            className="absolute top-4 right-4 text-white/80 hover:text-white p-2"
+            ref={fermerRef}
+            type="button"
+            onClick={fermerLightbox}
+            aria-label="Fermer"
+            className="absolute top-4 right-4 flex h-11 w-11 items-center justify-center text-white/80 hover:text-white"
           >
             <X size={28} />
           </button>
-          <button
-            onClick={() => setLightbox((lightbox - 1 + images.length) % images.length)}
-            className="absolute left-4 top-1/2 -translate-y-1/2 text-white/80 hover:text-white p-2"
-          >
-            <ChevronLeft size={32} />
-          </button>
+          {total > 1 && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setLightbox((lightbox - 1 + total) % total);
+              }}
+              aria-label="Photo précédente"
+              className="absolute left-2 md:left-4 top-1/2 -translate-y-1/2 flex h-11 w-11 items-center justify-center text-white/80 hover:text-white"
+            >
+              <ChevronLeft size={32} />
+            </button>
+          )}
           <img
-            src={fullImages[lightbox]}
+            key={photos[lightbox]}
+            src={getImageUrl(photos[lightbox], "full")}
             alt={`${nom} - photo ${lightbox + 1}`}
             loading="eager"
             decoding="async"
+            onClick={(e) => e.stopPropagation()}
             className="max-h-[90vh] max-w-[90vw] object-contain"
           />
-          <button
-            onClick={() => setLightbox((lightbox + 1) % images.length)}
-            className="absolute right-4 top-1/2 -translate-y-1/2 text-white/80 hover:text-white p-2"
-          >
-            <ChevronRight size={32} />
-          </button>
+          {total > 1 && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setLightbox((lightbox + 1) % total);
+              }}
+              aria-label="Photo suivante"
+              className="absolute right-2 md:right-4 top-1/2 -translate-y-1/2 flex h-11 w-11 items-center justify-center text-white/80 hover:text-white"
+            >
+              <ChevronRight size={32} />
+            </button>
+          )}
           <div className="absolute bottom-4 left-1/2 -translate-x-1/2 text-white/70 text-sm">
-            {lightbox + 1} / {images.length}
+            {lightbox + 1} / {total}
           </div>
         </div>
       )}

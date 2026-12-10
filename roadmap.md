@@ -60,3 +60,5 @@
 ## Dimensions des photos prestataire
 - [x] Table prestataires_photos_dimensions, enregistrement à l'envoi (espace pro + back-office), règles d'envoi alignées
 - [ ] Rattrapage des photos existantes (fonction rattrapage-dimensions-photos prête, à lancer sur accord de Rodolphe)
+- [x] Galerie de la fiche refaite (scène + vignettes, carrousel mobile, aucun recadrage)
+- [ ] Après validation du rendu par Rodolphe : incrémenter prerender_snapshot_version() (recapture de toutes les fiches)

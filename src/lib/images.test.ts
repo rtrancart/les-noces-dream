@@ -31,6 +31,13 @@ describe("getImageUrl", () => {
     expect(out).toContain("quality=75");
   });
 
+  it("applies vignette preset by height only, without cropping", () => {
+    const out = getImageUrl(SUPABASE, "vignette");
+    expect(out).toContain("height=220");
+    expect(out).toContain("resize=contain");
+    expect(out).not.toContain("width=");
+  });
+
   it("applies hero preset", () => {
     const out = getImageUrl(SUPABASE, "hero");
     expect(out).toContain("width=1600");

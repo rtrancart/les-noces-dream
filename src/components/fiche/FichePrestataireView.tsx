@@ -424,6 +424,7 @@ export default function FichePrestataireView({
 
             {/* Galerie */}
             <FicheGalerie
+              prestataireId={presta.id}
               photoUrl={presta.photo_principale_url}
               galerie={presta.urls_galerie ?? []}
               nom={presta.nom_commercial}

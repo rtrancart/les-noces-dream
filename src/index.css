@@ -62,6 +62,8 @@
     /* Custom tokens LesNoces */
     --or-riche: 42 62% 40%;
     --champagne: 39 38% 63%;
+    --galerie-fond: 37 32% 89%; /* #ECE5DA */
+    --galerie-contour: 36 10% 10%; /* #1C1A17 */
     --bleu-petrole: 210 31% 26%;
     --terracotta: 1 32% 42%;
     --sauge: 90 15% 38%;
