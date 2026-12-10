@@ -17,7 +17,7 @@ export default function FicheGalerie({ photoUrl, galerie, nom, maxPhotos }: Prop
   // Premier visuel = LCP (preset cover), les suivants en thumb
   const images = rawImages.map((img, i) => getImageUrl(img, i === 0 ? "cover" : "thumb"));
   // URLs pleine résolution pour la lightbox
-  const fullImages = rawImages.map((img) => getImageUrl(img, "cover"));
+  const fullImages = rawImages.map((img) => getImageUrl(img, "full"));
   const [current, setCurrent] = useState(0);
   const [lightbox, setLightbox] = useState<number | null>(null);
 

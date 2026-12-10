@@ -1,5 +1,9 @@
 # Roadmap — Gabarit de page catégorie SEO/GEO/UX
 
+## Images sans recadrage serveur (10 décembre)
+- [x] Ajouter resize=contain à tous les presets et full (2000 px, qualité 85) à la lightbox, sans changement CSS.
+- [x] Vérifier les tests, tous les appels, les dimensions reçues et la lightbox d'Anjou Saveurs (ordinateur et mobile).
+
 ## Réparation CSS du pré-rendu (18 novembre)
 - [x] Confirmer les liens CSS, HTTP, MIME, robots et CSP sur accueil, catégorie et fiche.
 - [x] Rendre les snapshots indépendants des anciens fichiers CSS de publication et réparer les snapshots existants sans changer le design.
