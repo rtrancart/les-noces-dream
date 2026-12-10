@@ -1,0 +1,1 @@
+- Photo dimensions live in `prestataires_photos_dimensions` (one row per prestataire + URL), never on `prestataires`; every upload path validates and measures through `photoPrestataire.ts` — writing to `prestataires` would bump `updated_at` (score, prerender, Brevo), and one module keeps provider and admin upload rules identical.
