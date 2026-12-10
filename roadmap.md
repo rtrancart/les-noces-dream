@@ -56,3 +56,7 @@
 
 - [x] Export KPI quotidien Google Sheets (code + calcul vérifiés)
 - [ ] Clé du compte de service Google + identifiant de la feuille (attente utilisateur), puis rattrapage 01/10 → hier
+
+## Dimensions des photos prestataire
+- [x] Table prestataires_photos_dimensions, enregistrement à l'envoi (espace pro + back-office), règles d'envoi alignées
+- [ ] Rattrapage des photos existantes (fonction rattrapage-dimensions-photos prête, à lancer sur accord de Rodolphe)

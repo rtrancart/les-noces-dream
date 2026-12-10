@@ -3054,6 +3054,62 @@ export type Database = {
           },
         ]
       }
+      prestataires_photos_dimensions: {
+        Row: {
+          created_at: string
+          erreur: string | null
+          hauteur: number | null
+          largeur: number | null
+          mesure_le: string | null
+          prestataire_id: string
+          tentatives: number
+          url: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          erreur?: string | null
+          hauteur?: number | null
+          largeur?: number | null
+          mesure_le?: string | null
+          prestataire_id: string
+          tentatives?: number
+          url: string
+        }
+        Update: {
+          created_at?: string
+          erreur?: string | null
+          hauteur?: number | null
+          largeur?: number | null
+          mesure_le?: string | null
+          prestataire_id?: string
+          tentatives?: number
+          url?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "prestataires_photos_dimensions_prestataire_id_fkey"
+            columns: ["prestataire_id"]
+            isOneToOne: false
+            referencedRelation: "prestataires"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "prestataires_photos_dimensions_prestataire_id_fkey"
+            columns: ["prestataire_id"]
+            isOneToOne: false
+            referencedRelation: "prestataires_public"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "prestataires_photos_dimensions_prestataire_id_fkey"
+            columns: ["prestataire_id"]
+            isOneToOne: false
+            referencedRelation: "prestataires_public_all"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       prestataires_videos: {
         Row: {
           created_at: string
@@ -4390,6 +4446,15 @@ export type Database = {
       obtenir_telephone_prestataire: {
         Args: { p_prestataire_id: string; p_source?: Json }
         Returns: string
+      }
+      photos_prestataires_a_mesurer: {
+        Args: { p_limite?: number; p_max_tentatives?: number }
+        Returns: {
+          prestataire_id: string
+          reste: number
+          tentatives: number
+          url: string
+        }[]
       }
       prerender_forcer_recapture: {
         Args: { p_perimetre: string; p_url_path?: string }

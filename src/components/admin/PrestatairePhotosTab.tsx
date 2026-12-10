@@ -22,6 +22,12 @@ import {
   useSortable,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
+import {
+  PHOTO_ACCEPT_ATTR,
+  enregistrerDimensionsPhotos,
+  supprimerDimensionsPhoto,
+  validerPhoto,
+} from "@/lib/photoPrestataire";
 
 interface Props {
   prestataireId: string;
@@ -152,16 +158,14 @@ export default function PrestatairePhotosTab({ prestataireId, photoUrl, galerieU
     setUploading(true);
     setProgress({ done: 0, total: list.length });
     const newUrls: string[] = [];
+    const dimensions: { url: string; largeur: number | null; hauteur: number | null }[] = [];
 
     let done = 0;
     for (const file of list) {
-      if (!file.type.startsWith("image/")) {
-        toast.error(`${file.name} n'est pas une image`);
-        setProgress({ done: ++done, total: list.length });
-        continue;
-      }
-      if (file.size > 5 * 1024 * 1024) {
-        toast.error(`${file.name} dépasse 5 Mo`);
+      // Mêmes règles que l'espace prestataire : JPEG/PNG/WebP, 5 Mo, 800 × 600 minimum.
+      const controle = await validerPhoto(file);
+      if (!controle.valid) {
+        toast.error(`${file.name} : ${controle.errors.join(", ")}`);
         setProgress({ done: ++done, total: list.length });
         continue;
       }
@@ -182,6 +186,7 @@ export default function PrestatairePhotosTab({ prestataireId, photoUrl, galerieU
 
       const { data: urlData } = supabase.storage.from("prestataires-photos").getPublicUrl(path);
       newUrls.push(urlData.publicUrl);
+      dimensions.push({ url: urlData.publicUrl, largeur: controle.largeur, hauteur: controle.hauteur });
       setProgress({ done: ++done, total: list.length });
     }
 
@@ -190,6 +195,8 @@ export default function PrestatairePhotosTab({ prestataireId, photoUrl, galerieU
       setProgress(null);
       return;
     }
+
+    await enregistrerDimensionsPhotos(prestataireId, dimensions);
 
     const ordered = [...photos, ...newUrls];
     setPhotos(ordered);
@@ -225,6 +232,7 @@ export default function PrestatairePhotosTab({ prestataireId, photoUrl, galerieU
     const ordered = photos.filter((u) => u !== url);
     setPhotos(ordered);
     await persistOrder(ordered, previous);
+    await supprimerDimensionsPhoto(prestataireId, url);
 
     toast.success("Photo supprimée");
     setDeleting(null);
@@ -275,7 +283,7 @@ export default function PrestatairePhotosTab({ prestataireId, photoUrl, galerieU
         <input
           ref={fileInputRef}
           type="file"
-          accept="image/*"
+          accept={PHOTO_ACCEPT_ATTR}
           multiple
           className="hidden"
           onChange={(e) => {

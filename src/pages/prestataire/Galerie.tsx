@@ -9,57 +9,9 @@ import { toast } from "sonner";
 import { Upload, Trash2, ImageIcon, Loader2, Star, Info } from "lucide-react";
 import PremiumBanner from "@/components/prestataire/PremiumBanner";
 import PrestataireVideosSection from "@/components/prestataire/PrestataireVideosSection";
+import { enregistrerDimensionsPhotos, supprimerDimensionsPhoto, validerPhoto } from "@/lib/photoPrestataire";
 
 const MAX_PHOTOS_STANDARD = 10;
-const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5 Mo
-const ACCEPTED_TYPES = ["image/jpeg", "image/png", "image/webp"];
-const MIN_WIDTH = 800;
-const MIN_HEIGHT = 600;
-
-interface ValidationResult {
-  valid: boolean;
-  errors: string[];
-}
-
-async function validateImage(file: File): Promise<ValidationResult> {
-  const errors: string[] = [];
-
-  if (!ACCEPTED_TYPES.includes(file.type)) {
-    errors.push("format non accepté (JPG, PNG, WebP uniquement)");
-  }
-
-  if (file.size > MAX_FILE_SIZE) {
-    errors.push("dépasse 5 Mo");
-  }
-
-  if (errors.length > 0) {
-    return { valid: false, errors };
-  }
-
-  return new Promise((resolve) => {
-    const url = URL.createObjectURL(file);
-    const img = new Image();
-
-    img.onload = () => {
-      URL.revokeObjectURL(url);
-      const dimensionErrors: string[] = [];
-      if (img.width < MIN_WIDTH) {
-        dimensionErrors.push(`largeur insuffisante (${img.width}px, minimum ${MIN_WIDTH}px)`);
-      }
-      if (img.height < MIN_HEIGHT) {
-        dimensionErrors.push(`hauteur insuffisante (${img.height}px, minimum ${MIN_HEIGHT}px)`);
-      }
-      resolve({ valid: dimensionErrors.length === 0, errors: dimensionErrors });
-    };
-
-    img.onerror = () => {
-      URL.revokeObjectURL(url);
-      resolve({ valid: false, errors: ["impossible de lire l'image"] });
-    };
-
-    img.src = url;
-  });
-}
 
 export default function PrestataireGalerie() {
   const { prestataire, estPremium, loading, refetch } = useSharedPrestataire();
@@ -95,14 +47,14 @@ export default function PrestataireGalerie() {
     setUploading(true);
 
     const files = Array.from(e.target.files);
-    const validationResults = await Promise.all(files.map((file) => validateImage(file)));
+    const validationResults = await Promise.all(files.map((file) => validerPhoto(file)));
     const rejected: string[] = [];
-    const validFiles: File[] = [];
+    const validFiles: { file: File; largeur: number | null; hauteur: number | null }[] = [];
 
     files.forEach((file, index) => {
       const result = validationResults[index];
       if (result.valid) {
-        validFiles.push(file);
+        validFiles.push({ file, largeur: result.largeur, hauteur: result.hauteur });
       } else {
         rejected.push(`${file.name} : ${result.errors.join(", ")}`);
       }
@@ -115,8 +67,9 @@ export default function PrestataireGalerie() {
     }
 
     const newUrls: string[] = [];
+    const dimensions: { url: string; largeur: number | null; hauteur: number | null }[] = [];
 
-    for (const file of validFiles) {
+    for (const { file, largeur, hauteur } of validFiles) {
       const ext = file.name.split(".").pop();
       const path = `${prestataire.id}/${crypto.randomUUID()}.${ext}`;
 
@@ -134,9 +87,11 @@ export default function PrestataireGalerie() {
         .getPublicUrl(path);
 
       newUrls.push(urlData.publicUrl);
+      dimensions.push({ url: urlData.publicUrl, largeur, hauteur });
     }
 
     if (newUrls.length > 0) {
+      await enregistrerDimensionsPhotos(prestataire.id, dimensions);
       const updatedGallery = [...photos, ...newUrls];
       const updateData: any = { urls_galerie: updatedGallery };
 
@@ -182,6 +137,7 @@ export default function PrestataireGalerie() {
       .update(updateData)
       .eq("id", prestataire.id);
 
+    await supprimerDimensionsPhoto(prestataire.id, url);
     toast.success("Photo supprimée");
     refetch();
   };

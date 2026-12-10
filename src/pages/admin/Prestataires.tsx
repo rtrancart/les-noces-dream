@@ -1,4 +1,5 @@
 import { useEffect, useState, useRef, useMemo, ReactNode } from "react";
+import { enregistrerDimensionsPhotos, lireDimensionsImage } from "@/lib/photoPrestataire";
 import LocationPicker, { type CitySearchData } from "@/components/LocationPicker";
 import RaisonSocialeField from "@/components/prestataire/RaisonSocialeField";
 import { haversineDistanceKm } from "@/lib/haversine";
@@ -634,8 +635,10 @@ export default function Prestataires() {
     if (pendingPhotos.length === 0) return true;
     const uploadedUrls: string[] = [];
     const uploadedPaths: string[] = [];
+    const dimensions: { url: string; largeur: number | null; hauteur: number | null }[] = [];
 
     for (const photo of pendingPhotos) {
+      const mesure = await lireDimensionsImage(photo.file);
       const rawExt = photo.file.name.split(".").pop()?.toLowerCase() || "jpg";
       const ext = rawExt.replace(/[^a-z0-9]/g, "") || "jpg";
       const path = `${prestataireId}/${Date.now()}-${crypto.randomUUID()}.${ext}`;
@@ -649,7 +652,9 @@ export default function Prestataires() {
         return false;
       }
       uploadedPaths.push(path);
-      uploadedUrls.push(supabase.storage.from("prestataires-photos").getPublicUrl(path).data.publicUrl);
+      const publicUrl = supabase.storage.from("prestataires-photos").getPublicUrl(path).data.publicUrl;
+      uploadedUrls.push(publicUrl);
+      dimensions.push({ url: publicUrl, largeur: mesure?.largeur ?? null, hauteur: mesure?.hauteur ?? null });
     }
 
     const { data: updated, error: updateError } = await supabase
@@ -662,6 +667,7 @@ export default function Prestataires() {
       toast.error(updateError?.message ?? "La fiche a été créée, mais l'ordre des photos n'a pas pu être enregistré.");
       return false;
     }
+    await enregistrerDimensionsPhotos(prestataireId, dimensions);
     return true;
   };
 
