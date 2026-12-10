@@ -22,21 +22,38 @@ interface Dimensions {
 }
 
 const HAUTEUR_VIGNETTE = 110;
+
+/** Repli sans dimensions stockées : le fichier reçu n'est jamais agrandi par le serveur. */
+function plafonnerALaTailleRecue(e: React.SyntheticEvent<HTMLImageElement>) {
+  const img = e.currentTarget;
+  if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+    img.style.maxWidth = `${img.naturalWidth}px`;
+    img.style.maxHeight = `${img.naturalHeight}px`;
+  }
+}
 const MAX_POINTS = 7;
 
 /** Dimensions natives connues des photos de la fiche (vide tant qu'elles ne sont pas mesurées). */
 function useDimensionsPhotos(prestataireId: string | undefined) {
   const [dimensions, setDimensions] = useState<Record<string, Dimensions>>({});
+  // Tant que la réponse n'est pas arrivée, le bandeau de vignettes garde sa place
+  // mais reste vide : les vignettes apparaissent directement à leur largeur finale.
+  const [pretes, setPretes] = useState(!prestataireId);
 
   useEffect(() => {
-    if (!prestataireId) return;
+    if (!prestataireId) {
+      setPretes(true);
+      return;
+    }
     let actif = true;
     supabase
       .from("prestataires_photos_dimensions")
       .select("url, largeur, hauteur")
       .eq("prestataire_id", prestataireId)
       .then(({ data }) => {
-        if (!actif || !data) return;
+        if (!actif) return;
+        setPretes(true);
+        if (!data) return;
         const map: Record<string, Dimensions> = {};
         for (const d of data) {
           if (d.largeur && d.hauteur) map[d.url] = { largeur: d.largeur, hauteur: d.hauteur };
@@ -48,7 +65,7 @@ function useDimensionsPhotos(prestataireId: string | undefined) {
     };
   }, [prestataireId]);
 
-  return dimensions;
+  return { dimensions, pretes };
 }
 
 export default function FicheGalerie({ prestataireId, photoUrl, galerie, nom, maxPhotos }: Props) {
@@ -58,7 +75,7 @@ export default function FicheGalerie({ prestataireId, photoUrl, galerie, nom, ma
   }, [photoUrl, galerie, maxPhotos]);
   const total = photos.length;
 
-  const dimensions = useDimensionsPhotos(prestataireId);
+  const { dimensions, pretes } = useDimensionsPhotos(prestataireId);
   const [current, setCurrent] = useState(0); // photo de la scène (ordinateur)
   const [slide, setSlide] = useState(0); // photo visible du carrousel (mobile)
   const [lightbox, setLightbox] = useState<number | null>(null);
@@ -86,7 +103,7 @@ export default function FicheGalerie({ prestataireId, photoUrl, galerie, nom, ma
     const observer = new ResizeObserver(mesurerBandeau);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [mesurerBandeau, total, dimensions]);
+  }, [mesurerBandeau, total, dimensions, pretes]);
 
   const defilerBandeau = (sens: 1 | -1) => {
     const el = bandeauRef.current;
@@ -142,9 +159,13 @@ export default function FicheGalerie({ prestataireId, photoUrl, galerie, nom, ma
   }
 
   const actif = Math.min(current, total - 1);
+  // width/height réservent la place ; max-width/max-height interdisent d'agrandir
+  // une petite photo au-delà de sa taille réelle (object-contain la centre).
   const attributsTaille = (url: string) => {
     const d = dimensions[url];
-    return d ? { width: d.largeur, height: d.hauteur } : {};
+    return d
+      ? { width: d.largeur, height: d.hauteur, style: { maxWidth: d.largeur, maxHeight: d.hauteur } }
+      : { onLoad: plafonnerALaTailleRecue };
   };
 
   // Points de position : fenêtre glissante quand il y a beaucoup de photos.
@@ -174,7 +195,7 @@ export default function FicheGalerie({ prestataireId, photoUrl, galerie, nom, ma
                 type="button"
                 onClick={() => ouvrirLightbox(i)}
                 aria-label={`Agrandir la photo ${i + 1} sur ${total}`}
-                className="h-full w-full shrink-0 snap-center"
+                className="flex h-full w-full shrink-0 snap-center items-center justify-center"
               >
                 <img
                   src={getImageUrl(url, "cover")}
@@ -247,13 +268,13 @@ export default function FicheGalerie({ prestataireId, photoUrl, galerie, nom, ma
         </button>
 
         {total > 1 && (
-          <div className="relative mt-2">
+          <div className="relative mt-2" style={{ minHeight: HAUTEUR_VIGNETTE }}>
             <div
               ref={bandeauRef}
               onScroll={mesurerBandeau}
               className={cn("flex snap-x gap-2 overflow-x-auto scroll-smooth", sansBarre)}
             >
-              {photos.map((url, i) => {
+              {pretes && photos.map((url, i) => {
                 const d = dimensions[url];
                 return (
                   <button
@@ -266,12 +287,14 @@ export default function FicheGalerie({ prestataireId, photoUrl, galerie, nom, ma
                       height: HAUTEUR_VIGNETTE,
                       width: d ? Math.round((HAUTEUR_VIGNETTE * d.largeur) / d.hauteur) : undefined,
                     }}
-                    className="relative shrink-0 snap-start overflow-hidden rounded-md bg-galerie-fond focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                    className="relative flex shrink-0 snap-start items-center justify-center overflow-hidden rounded-md bg-galerie-fond focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
                   >
                     <img
                       src={getImageUrl(url, "vignette")}
                       alt=""
-                      {...(d ? { width: d.largeur, height: d.hauteur } : {})}
+                      {...(d
+                        ? { width: d.largeur, height: d.hauteur, style: { maxWidth: d.largeur, maxHeight: d.hauteur } }
+                        : {})}
                       loading="lazy"
                       decoding="async"
                       onLoad={mesurerBandeau}

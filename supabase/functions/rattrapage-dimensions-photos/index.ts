@@ -29,7 +29,9 @@ const json = (body: unknown, status = 200) =>
 
 const LOT_MAX = 100;
 const MAX_TENTATIVES = 3;
-const CONCURRENCE = 6;
+const CONCURRENCE = 3;
+/** Le stockage limite le débit : un 429 ou un 5xx est retenté après une pause. */
+const PAUSES_RETENTE_MS = [1_000, 2_500, 5_000];
 const BUDGET_MS = 50_000;
 const DELAI_IMAGE_MS = 12_000;
 const OCTETS_ENTETE = 256 * 1024;
@@ -43,10 +45,17 @@ interface PhotoAMesurer {
 }
 
 async function telecharger(url: string, octets: number | null): Promise<{ donnees: Uint8Array; partiel: boolean }> {
-  const res = await fetch(url, {
-    headers: octets ? { Range: `bytes=0-${octets - 1}` } : {},
-    signal: AbortSignal.timeout(DELAI_IMAGE_MS),
-  });
+  let res: Response;
+  for (let essai = 0; ; essai++) {
+    res = await fetch(url, {
+      headers: octets ? { Range: `bytes=0-${octets - 1}` } : {},
+      signal: AbortSignal.timeout(DELAI_IMAGE_MS),
+    });
+    const passager = res.status === 429 || res.status >= 500;
+    if (!passager || essai >= PAUSES_RETENTE_MS.length) break;
+    await res.body?.cancel();
+    await new Promise((r) => setTimeout(r, PAUSES_RETENTE_MS[essai]));
+  }
   if (!res.ok) {
     await res.body?.cancel();
     throw new Error(`HTTP ${res.status}`);
