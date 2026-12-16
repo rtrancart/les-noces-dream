@@ -5,6 +5,7 @@ import { PrestataireSidebar, mainItems } from "./PrestataireSidebar";
 import { ProviderInfoBanner } from "./ProviderInfoBanner";
 import { ChartePendingBanner } from "./ChartePendingBanner";
 import { WelcomeBanner } from "./WelcomeBanner";
+import { CguRequiseDialog } from "./CguRequiseDialog";
 import { EssaiGratuitBanner } from "./EssaiGratuitBanner";
 import Header from "@/components/layout/Header";
 import { PrestataireProvider, useSharedPrestataire } from "@/contexts/PrestataireContext";
@@ -59,6 +60,7 @@ function PrestataireLayoutInner() {
         noindex
       />
       <Header />
+      <CguRequiseDialog />
       <div className="pt-20">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 md:py-8">
           {/* Provider Info Banner */}

@@ -31,6 +31,7 @@ const Inscription = () => {
   const [raisonSociale, setRaisonSociale] = useState("");
   const [role, setRole] = useState<"client" | "prestataire">("client");
   const [consentMarketing, setConsentMarketing] = useState(false);
+  const [cguAcceptees, setCguAcceptees] = useState(false);
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState(false);
   const [captchaToken, setCaptchaToken] = useState<string | null>(null);
@@ -47,6 +48,10 @@ const Inscription = () => {
   const handleSignup = async (e: React.FormEvent) => {
     e.preventDefault();
     if (turnstileActif && !captchaToken) return;
+    if (role === "prestataire" && !cguAcceptees) {
+      toast.error("Vous devez accepter les CGU pour créer votre compte.");
+      return;
+    }
     setLoading(true);
 
     const defaultRedirect = role === "prestataire" ? "/espace-pro?welcome=1" : "/mon-compte";
@@ -60,6 +65,7 @@ const Inscription = () => {
         nom,
         role,
         consentement_marketing: role === "client" ? consentMarketing : false,
+        cgu_acceptees: role === "prestataire" ? cguAcceptees : false,
         nom_commercial: role === "prestataire" ? nomCommercial.trim() : "",
         raison_sociale: role === "prestataire" ? (raisonSociale.trim() || nomCommercial.trim()) : "",
         redirect_to: `${window.location.origin}${redirectPath}`,
@@ -276,9 +282,29 @@ const Inscription = () => {
           </div>
         )}
 
+        {role === "prestataire" && (
+          <div className="flex items-start gap-3 rounded-lg border border-border bg-muted/30 p-4">
+            <Checkbox
+              id="cgu-acceptees"
+              checked={cguAcceptees}
+              onCheckedChange={(v) => setCguAcceptees(v === true)}
+              className="mt-0.5"
+            />
+            <Label
+              htmlFor="cgu-acceptees"
+              className="font-sans text-xs font-normal leading-relaxed text-muted-foreground cursor-pointer"
+            >
+              J'accepte les{" "}
+              <a href="/cgu" target="_blank" rel="noopener" className="text-primary hover:underline">
+                Conditions Générales d'Utilisation
+              </a>{" "}
+              de LesNoces.net. (obligatoire)
+            </Label>
+          </div>
+        )}
 
         {turnstileActif && <TurnstileWidget ref={turnstileRef} onToken={setCaptchaToken} />}
-        <Button type="submit" disabled={loading || (turnstileActif && !captchaToken)} className="w-full font-sans font-semibold tracking-wide">
+        <Button type="submit" disabled={loading || (turnstileActif && !captchaToken) || (role === "prestataire" && !cguAcceptees)} className="w-full font-sans font-semibold tracking-wide">
           {loading ? "Création…" : "Créer mon compte"}
         </Button>
       </form>

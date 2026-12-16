@@ -9,6 +9,7 @@ import { Card } from "@/components/ui/card";
 import { Loader2, CheckCircle2, AlertTriangle, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import SeoHead from "@/components/SeoHead";
+import { CGU_VERSION } from "@/lib/cgu";
 
 type Step = "intro" | "verifying" | "form" | "error";
 type ErrorKind = "missing" | "expired" | "consumed" | "invalid" | "unknown";
@@ -35,6 +36,7 @@ export default function AccepterInvitation() {
   const [step, setStep] = useState<Step>(() => (token ? "intro" : "error"));
   const [errorKind, setErrorKind] = useState<ErrorKind>(token ? "invalid" : "missing");
   const [errorDetail, setErrorDetail] = useState<string | null>(null);
+  const [sansMotDePasse, setSansMotDePasse] = useState(false);
   const [email, setEmail] = useState<string | null>(null);
 
   // Form state
@@ -60,6 +62,7 @@ export default function AccepterInvitation() {
         try { payload = await ctx?.json?.(); } catch { /* noop */ }
         const kind = mapError(payload?.error);
         setErrorKind(kind);
+        setSansMotDePasse(kind === "consumed" && payload?.sans_mot_de_passe === true);
         setErrorDetail(payload?.detail ?? null);
         setStep("error");
         return;
@@ -106,7 +109,8 @@ export default function AccepterInvitation() {
           .from("profiles")
           .update({
             cgu_acceptees_le: new Date().toISOString(),
-            cgu_version_acceptee: "v1.0",
+            cgu_version_acceptee: CGU_VERSION,
+            mot_de_passe_defini_le: new Date().toISOString(),
           })
           .eq("id", user.id);
 
@@ -228,7 +232,7 @@ export default function AccepterInvitation() {
           )}
 
           {step === "error" && (
-            <ErrorScreen kind={errorKind} detail={errorDetail} />
+            <ErrorScreen kind={errorKind} detail={errorDetail} token={token} sansMotDePasse={sansMotDePasse} />
           )}
         </Card>
       </div>
@@ -257,7 +261,36 @@ function IntroScreen({ onActivate }: { onActivate: () => void }) {
   );
 }
 
-function ErrorScreen({ kind, detail }: { kind: ErrorKind; detail: string | null }) {
+function ErrorScreen({
+  kind,
+  detail,
+  token,
+  sansMotDePasse,
+}: {
+  kind: ErrorKind;
+  detail: string | null;
+  token: string | null;
+  sansMotDePasse: boolean;
+}) {
+  const [envoi, setEnvoi] = useState(false);
+  const [envoye, setEnvoye] = useState(false);
+  const [erreurEnvoi, setErreurEnvoi] = useState<string | null>(null);
+
+  const demanderNouveauLien = async () => {
+    if (!token) return;
+    setEnvoi(true);
+    setErreurEnvoi(null);
+    try {
+      const { data, error } = await supabase.functions.invoke("renvoyer-lien-activation", { body: { token } });
+      if (error || !data?.success) throw error ?? new Error("echec");
+      setEnvoye(true);
+    } catch {
+      setErreurEnvoi("Le lien n'a pas pu être envoyé. Réessayez dans quelques minutes ou contactez-nous.");
+    } finally {
+      setEnvoi(false);
+    }
+  };
+
   const content = useMemo(() => {
     switch (kind) {
       case "missing":
@@ -273,6 +306,37 @@ function ErrorScreen({ kind, detail }: { kind: ErrorKind; detail: string | null 
         return { title: "Une erreur est survenue", body: "Impossible d'activer votre compte pour le moment. Réessayez dans quelques minutes." };
     }
   }, [kind]);
+
+  // Lien déjà utilisé, mais le mot de passe n'a jamais été défini :
+  // on propose un nouveau lien d'activation plutôt qu'une connexion impossible.
+  if (kind === "consumed" && sansMotDePasse) {
+    return (
+      <div className="text-center space-y-4 py-4">
+        <AlertTriangle className="h-10 w-10 text-destructive mx-auto" />
+        <h1 className="font-serif text-2xl">Lien déjà utilisé</h1>
+        {envoye ? (
+          <p className="font-sans text-sm text-muted-foreground" role="status">
+            Un nouveau lien d'activation vient d'être envoyé à l'adresse email de votre compte.
+            Pensez à vérifier vos courriers indésirables.
+          </p>
+        ) : (
+          <>
+            <p className="font-sans text-sm text-muted-foreground">
+              Ce lien d'activation a déjà servi, mais votre mot de passe n'a pas encore été défini.
+              Recevez un nouveau lien pour terminer l'activation de votre compte.
+            </p>
+            {erreurEnvoi && (
+              <p className="text-sm text-destructive bg-destructive/10 p-3 rounded-md">{erreurEnvoi}</p>
+            )}
+            <Button className="w-full" onClick={demanderNouveauLien} disabled={envoi}>
+              {envoi ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
+              Recevoir un nouveau lien d'activation
+            </Button>
+          </>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="text-center space-y-4 py-4">

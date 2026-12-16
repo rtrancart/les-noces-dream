@@ -5,6 +5,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import SeoHead from "@/components/SeoHead";
 import { CharteSignatureFlow } from "@/components/charte/CharteSignatureFlow";
+import { CGU_VERSION } from "@/lib/cgu";
 
 /**
  * Page de signature de la Charte Qualité côté inscription. Elle ne fait plus
@@ -34,18 +35,12 @@ export default function CharteProgressive() {
   const handleSigned = async () => {
     if (!user) return;
     try {
-      // Récupère la version active (pour traçabilité interne uniquement)
-      const { data: active } = await supabase
-        .from("chartes_versions")
-        .select("numero_version")
-        .is("archivee_le", null)
-        .maybeSingle();
-
       const { data: updatedProfile, error: updateError } = await supabase
         .from("profiles")
         .update({
           cgu_acceptees_le: new Date().toISOString(),
-          cgu_version_acceptee: active?.numero_version ?? null,
+          // Version des CGU, jamais celle de la Charte.
+          cgu_version_acceptee: CGU_VERSION,
         })
         .eq("id", user.id)
         .select();

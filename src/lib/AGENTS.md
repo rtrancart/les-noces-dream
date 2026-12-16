@@ -1,1 +1,2 @@
 - Photo dimensions live in `prestataires_photos_dimensions` (one row per prestataire + URL), never on `prestataires`; every upload path validates and measures through `photoPrestataire.ts` — writing to `prestataires` would bump `updated_at` (score, prerender, Brevo), and one module keeps provider and admin upload rules identical.
+- CGU version written to `profiles.cgu_version_acceptee` comes only from `CGU_VERSION` (src/lib/cgu.ts, copied in `inscription`) — never the Charte version number.

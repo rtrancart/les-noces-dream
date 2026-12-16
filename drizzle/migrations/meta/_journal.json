@@ -267,6 +267,13 @@
       "when": 1796945253810,
       "tag": "0037_prerender_snapshot_version_3_galerie",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1797424158509,
+      "tag": "0038_profiles_mot_de_passe_defini_le",
+      "breakpoints": true
     }
   ]
 }

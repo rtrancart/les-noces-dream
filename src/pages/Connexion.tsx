@@ -10,6 +10,7 @@ import { toast } from "sonner";
 import { Mail, Lock } from "lucide-react";
 import { trackEvent } from "@/lib/analytics";
 import { useTracking } from "@/hooks/useTracking";
+import { destinationApresConnexion } from "@/lib/destinationConnexion";
 
 const isSafeRelativePath = (p: string | null): p is string =>
   !!p && p.startsWith("/") && !p.startsWith("//");
@@ -17,22 +18,24 @@ const isSafeRelativePath = (p: string | null): p is string =>
 const Connexion = () => {
   const navigate = useNavigate();
   const location = useLocation();
-  const { session, isLoading: authLoading } = useAuth();
+  const { session, isLoading: authLoading, roles } = useAuth();
   const searchParams = new URLSearchParams(location.search);
   const nextParam = searchParams.get("next");
   const nextTarget = isSafeRelativePath(nextParam) ? nextParam : null;
-  const from = nextTarget ?? (location.state as { from?: { pathname: string } })?.from?.pathname ?? "/";
+  const pageDemandee = (location.state as { from?: { pathname: string } })?.from?.pathname ?? null;
   const { trackLogin } = useTracking();
 
   useEffect(() => {
     if (authLoading || !session) return;
 
+    // Les rôles sont chargés quand authLoading repasse à false : c'est ici, et
+    // seulement ici, que l'on choisit la page d'arrivée après connexion.
     if (nextTarget) {
       window.location.href = nextTarget;
     } else {
-      navigate(from, { replace: true });
+      navigate(destinationApresConnexion({ pageDemandee, roles }), { replace: true });
     }
-  }, [authLoading, session, nextTarget, from, navigate]);
+  }, [authLoading, session, nextTarget, pageDemandee, roles, navigate]);
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -51,11 +54,6 @@ const Connexion = () => {
       trackEvent("connexion");
       trackLogin("password");
       toast.success("Connexion réussie !");
-      if (nextTarget) {
-        window.location.href = nextTarget;
-      } else {
-        navigate(from, { replace: true });
-      }
     }
   };
 

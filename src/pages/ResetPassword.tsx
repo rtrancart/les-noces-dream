@@ -63,6 +63,15 @@ const ResetPassword = () => {
     if (error) {
       toast.error(error.message);
     } else {
+      // Trace que le titulaire a choisi lui-même son mot de passe (sert à l'écran « Lien déjà utilisé »).
+      const { data: { user } } = await supabase.auth.getUser();
+      if (user) {
+        await supabase
+          .from("profiles")
+          .update({ mot_de_passe_defini_le: new Date().toISOString() })
+          .eq("id", user.id)
+          .select("id");
+      }
       toast.success("Mot de passe mis à jour avec succès !");
       navigate("/connexion", { replace: true });
     }

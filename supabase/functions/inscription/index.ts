@@ -28,6 +28,9 @@ const ORIGINES_AUTORISEES = [
   /^http:\/\/localhost(:\d+)?$/,
 ]
 
+// Version des CGU en vigueur — copie de src/lib/cgu.ts (CGU_VERSION).
+const CGU_VERSION = 'v1.0'
+
 const Body = z.object({
   email: z.string().trim().toLowerCase().email().max(255),
   password: z.string().min(6).max(72),
@@ -35,6 +38,8 @@ const Body = z.object({
   nom: z.string().trim().max(100).optional().default(''),
   role: z.enum(['client', 'prestataire']),
   consentement_marketing: z.boolean().optional().default(false),
+  // Case CGU du formulaire prestataire (facultative côté serveur tant que l'ancien formulaire est en ligne)
+  cgu_acceptees: z.boolean().optional().default(false),
   nom_commercial: z.string().trim().max(200).optional().default(''),
   raison_sociale: z.string().trim().max(200).optional().default(''),
   redirect_to: z.string().url().max(500),
@@ -143,6 +148,18 @@ Deno.serve(async (req) => {
     }
     console.error('generateLink failed', linkErr.message)
     return json({ error: "L'inscription a échoué. Merci de réessayer." }, 500)
+  }
+
+  // Le titulaire vient de choisir son mot de passe ; CGU enregistrées si la case a été cochée.
+  if (link.user?.id) {
+    const maintenant = new Date().toISOString()
+    const maj: Record<string, unknown> = { mot_de_passe_defini_le: maintenant }
+    if (d.role === 'prestataire' && d.cgu_acceptees) {
+      maj.cgu_acceptees_le = maintenant
+      maj.cgu_version_acceptee = CGU_VERSION
+    }
+    const { error: majErr } = await admin.from('profiles').update(maj).eq('id', link.user.id)
+    if (majErr) console.error('inscription: profil non mis à jour', majErr.message)
   }
 
   const url = link.properties?.action_link

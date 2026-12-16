@@ -3182,6 +3182,7 @@ export type Database = {
           date_naissance: string | null
           email: string
           id: string
+          mot_de_passe_defini_le: string | null
           nom: string | null
           preferences_notifications: Json | null
           prenom: string | null
@@ -3201,6 +3202,7 @@ export type Database = {
           date_naissance?: string | null
           email: string
           id: string
+          mot_de_passe_defini_le?: string | null
           nom?: string | null
           preferences_notifications?: Json | null
           prenom?: string | null
@@ -3219,6 +3221,7 @@ export type Database = {
           date_naissance?: string | null
           email?: string
           id?: string
+          mot_de_passe_defini_le?: string | null
           nom?: string | null
           preferences_notifications?: Json | null
           prenom?: string | null

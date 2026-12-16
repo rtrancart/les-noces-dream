@@ -76,7 +76,14 @@ Deno.serve(async (req) => {
         .maybeSingle();
       if (existing?.consumed_at) {
         console.error("[auth-verify] token_consumed", { jti: payload.jti });
-        return json({ error: "token_consumed" }, 409);
+        // Le titulaire a-t-il déjà choisi un mot de passe ? Sinon l'écran propose
+        // de recevoir un nouveau lien d'activation plutôt que de se connecter.
+        const { data: prof } = await admin
+          .from("profiles")
+          .select("mot_de_passe_defini_le")
+          .eq("id", payload.sub)
+          .maybeSingle();
+        return json({ error: "token_consumed", sans_mot_de_passe: !!prof && !prof.mot_de_passe_defini_le }, 409);
       }
       console.error("[auth-verify] token_unknown", { jti: payload.jti });
       return json({ error: "token_unknown" }, 404);
