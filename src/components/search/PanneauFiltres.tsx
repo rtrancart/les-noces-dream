@@ -12,7 +12,6 @@ import {
   BUDGETS,
   FILTRES_INITIAUX,
   RAYONS,
-  SEUIL_FILTRE_VISIBLE,
   budgetVisible,
   champVisible,
   noteVisible,
@@ -323,12 +322,6 @@ export default function PanneauFiltres({
         </section>
       )}
 
-      {champs.length === 0 && !budgetVisible(nbAvecPrix) && !noteVisible(nbAvecNote) && (
-        <p className="font-sans text-sm text-muted-foreground">
-          Les filtres de prix, de note et de style apparaîtront ici dès qu'au moins{" "}
-          {SEUIL_FILTRE_VISIBLE} fiches de cette catégorie les auront renseignés.
-        </p>
-      )}
     </div>
   );
 

@@ -2,10 +2,8 @@ import { useState, useEffect, useMemo, useCallback } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
-import { Star, SlidersHorizontal, MapPin, X, Search } from "lucide-react";
+import { SlidersHorizontal, MapPin, X, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Checkbox } from "@/components/ui/checkbox";
 import LocationPicker, { type CitySearchData } from "@/components/LocationPicker";
 import CategoryPicker, { type CategoryOption, getCondensedCategoryNames } from "@/components/CategoryPicker";
 import CartePrestataire, { type PrestataireResultat } from "@/components/search/CartePrestataire";
@@ -215,8 +213,6 @@ export default function Recherche() {
     const cat = searchParams.get("categorie");
     return cat ? cat.split(",") : [];
   });
-  const [priceFilters, setPriceFilters] = useState<string[]>([]);
-  const [ratingFilter, setRatingFilter] = useState(false);
   const [filtresCat, setFiltresCat] = useState<FiltresCategorie>(() =>
     lireFiltresCategorie(searchParams),
   );
@@ -315,10 +311,6 @@ export default function Recherche() {
   const changerCategories = (slugs: string[]) => {
     setCategorySlugs(slugs);
     setFiltresCat(SANS_FILTRE_CATEGORIE);
-    if (categorieUniqueSelectionnee(categoryTree, slugs)) {
-      setPriceFilters([]);
-      setRatingFilter(false);
-    }
   };
 
   // Catégorie + lieu : filtrage local historique de /recherche
@@ -370,35 +362,12 @@ export default function Recherche() {
   const filteredProviders = useMemo(() => {
     let result = filtrerBase(locationZones, citySearch);
 
-    if (categorieUnique) {
-      if (filtresCatActifs) {
-        const retenus = new Set(idsFiltres ?? []);
-        result = result.filter((p) => retenus.has(p.id));
-      }
-      return result;
+    if (filtresCatActifs) {
+      const retenus = new Set(idsFiltres ?? []);
+      result = result.filter((p) => retenus.has(p.id));
     }
-
-    // Price filter
-    if (priceFilters.length > 0) {
-      result = result.filter((p) => {
-        if (!p.prix_depart) return false;
-        return priceFilters.some((f) => {
-          if (f === "€") return p.prix_depart! < 1000;
-          if (f === "€€") return p.prix_depart! >= 1000 && p.prix_depart! < 3000;
-          if (f === "€€€") return p.prix_depart! >= 3000 && p.prix_depart! < 6000;
-          if (f === "€€€€") return p.prix_depart! >= 6000;
-          return true;
-        });
-      });
-    }
-
-    // Rating filter
-    if (ratingFilter) {
-      result = result.filter((p) => (p.note_moyenne ?? 0) >= 4.5);
-    }
-
     return result;
-  }, [filtrerBase, locationZones, citySearch, categorieUnique, filtresCatActifs, idsFiltres, priceFilters, ratingFilter]);
+  }, [filtrerBase, locationZones, citySearch, filtresCatActifs, idsFiltres]);
 
   /* État présenté au panneau : filtres de catégorie + lieu de la recherche. */
   const etatPanneau: EtatFiltres = useMemo(
@@ -512,9 +481,6 @@ export default function Recherche() {
 
 
 
-  const togglePrice = (p: string) =>
-    setPriceFilters((prev) => (prev.includes(p) ? prev.filter((x) => x !== p) : [...prev, p]));
-
   const firstFour = showMap && !isMobile ? filteredProviders.slice(0, 4) : [];
   const remaining = showMap && !isMobile ? filteredProviders.slice(4) : filteredProviders;
 
@@ -580,7 +546,7 @@ export default function Recherche() {
 
             {/* Filter pills */}
             <div className="flex items-center gap-3 overflow-x-auto pb-2 scrollbar-hide">
-              {categorieUnique ? (
+              {categorieUnique && (
                 <>
                   <button
                     type="button"
@@ -641,103 +607,6 @@ export default function Recherche() {
                       Tout effacer
                     </button>
                   )}
-                </>
-              ) : (
-                <>
-              <Popover>
-                <PopoverTrigger asChild>
-                  <button
-                    className={`flex-shrink-0 px-4 md:px-5 py-2.5 border rounded-full transition-all font-sans text-sm flex items-center gap-2 ${
-                      priceFilters.length > 0 || ratingFilter
-                        ? "border-primary bg-primary/10 text-primary"
-                        : "border-border hover:border-muted-foreground"
-                    }`}
-                  >
-                    <SlidersHorizontal size={16} />
-                    <span>Filtres</span>
-                    {(priceFilters.length > 0 || ratingFilter) && (
-                      <span className="ml-1 px-1.5 py-0.5 bg-primary text-primary-foreground rounded-full text-xs font-semibold">
-                        {priceFilters.length + (ratingFilter ? 1 : 0)}
-                      </span>
-                    )}
-                  </button>
-                </PopoverTrigger>
-                <PopoverContent className="w-[280px] p-4" align="start" sideOffset={8}>
-                  <div className="space-y-4">
-                    <div>
-                      <h4 className="font-sans text-sm font-semibold text-foreground mb-3">Budget</h4>
-                      <div className="grid grid-cols-2 gap-2">
-                        {[
-                          { value: "€", label: "€ — Moins de 1 000 €" },
-                          { value: "€€", label: "€€ — 1 000 à 3 000 €" },
-                          { value: "€€€", label: "€€€ — 3 000 à 6 000 €" },
-                          { value: "€€€€", label: "€€€€ — Plus de 6 000 €" },
-                        ].map((p) => (
-                          <label
-                            key={p.value}
-                            className="flex items-center gap-2 px-3 py-2 rounded-md hover:bg-secondary/50 cursor-pointer transition-colors"
-                          >
-                            <Checkbox
-                              checked={priceFilters.includes(p.value)}
-                              onCheckedChange={() => togglePrice(p.value)}
-                            />
-                            <span className="font-sans text-sm">{p.value}</span>
-                          </label>
-                        ))}
-                      </div>
-                    </div>
-                    <div className="border-t border-border pt-3">
-                      <label className="flex items-center gap-3 px-3 py-2 rounded-md hover:bg-secondary/50 cursor-pointer transition-colors">
-                        <Checkbox
-                          checked={ratingFilter}
-                          onCheckedChange={() => setRatingFilter(!ratingFilter)}
-                        />
-                        <div className="flex items-center gap-1.5">
-                          <Star size={14} className="text-primary fill-primary" />
-                          <span className="font-sans text-sm">Excellente note (4.5+)</span>
-                        </div>
-                      </label>
-                    </div>
-                    {(priceFilters.length > 0 || ratingFilter) && (
-                      <button
-                        onClick={() => {
-                          setPriceFilters([]);
-                          setRatingFilter(false);
-                        }}
-                        className="w-full text-center text-sm text-primary font-sans hover:underline pt-1"
-                      >
-                        Réinitialiser les filtres
-                      </button>
-                    )}
-                  </div>
-                </PopoverContent>
-              </Popover>
-
-              {["€", "€€", "€€€", "€€€€"].map((price) => (
-                <button
-                  key={price}
-                  onClick={() => togglePrice(price)}
-                  className={`flex-shrink-0 px-5 py-2.5 border rounded-full transition-all font-sans text-sm ${
-                    priceFilters.includes(price)
-                      ? "border-primary bg-primary/10 text-primary"
-                      : "border-border text-foreground hover:border-muted-foreground"
-                  }`}
-                >
-                  {price}
-                </button>
-              ))}
-
-              <button
-                onClick={() => setRatingFilter(!ratingFilter)}
-                className={`flex-shrink-0 px-5 py-2.5 border rounded-full transition-all font-sans text-sm flex items-center gap-1.5 ${
-                  ratingFilter
-                    ? "border-primary bg-primary/10 text-primary"
-                    : "border-border hover:border-muted-foreground"
-                }`}
-              >
-                <Star size={14} className={ratingFilter ? "fill-primary" : ""} />
-                <span>Excellente note</span>
-              </button>
                 </>
               )}
             </div>
@@ -811,8 +680,6 @@ export default function Recherche() {
                   setCategorySlugs([]);
                   setLocationZones([]);
                   setCitySearch(null);
-                  setPriceFilters([]);
-                  setRatingFilter(false);
                   setFiltresCat(SANS_FILTRE_CATEGORIE);
                 }}
               >
