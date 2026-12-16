@@ -14,6 +14,7 @@ import { createClient } from 'npm:@supabase/supabase-js@2'
 import { corsHeaders } from 'npm:@supabase/supabase-js@2/cors'
 import { z } from 'npm:zod@3.23.8'
 import { SignupEmail } from '../_shared/email-templates/signup.tsx'
+import { cguPrestataireManquantes } from './cgu.ts'
 
 const SITE_NAME = 'LesNoces.net'
 const SENDER_DOMAIN = 'notify.lesnoces.net'
@@ -38,7 +39,7 @@ const Body = z.object({
   nom: z.string().trim().max(100).optional().default(''),
   role: z.enum(['client', 'prestataire']),
   consentement_marketing: z.boolean().optional().default(false),
-  // Case CGU du formulaire prestataire (facultative côté serveur tant que l'ancien formulaire est en ligne)
+  // Case CGU obligatoire pour les prestataires, contrôlée après validation du rôle.
   cgu_acceptees: z.boolean().optional().default(false),
   nom_commercial: z.string().trim().max(200).optional().default(''),
   raison_sociale: z.string().trim().max(200).optional().default(''),
@@ -87,6 +88,10 @@ Deno.serve(async (req) => {
     return json({ error: 'Champs invalides.', details: parsed.error.flatten().fieldErrors }, 400)
   }
   const d = parsed.data
+
+  if (cguPrestataireManquantes(d.role, d.cgu_acceptees)) {
+    return json({ error: 'Vous devez accepter les CGU pour créer votre compte prestataire.', code: 'cgu_requises' }, 400)
+  }
 
   // Redirection uniquement vers nos domaines
   const redirect = new URL(d.redirect_to)
