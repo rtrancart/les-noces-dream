@@ -281,6 +281,34 @@
       "when": 1797430571413,
       "tag": "0039_brevo_date_offre_lancement",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1797452389735,
+      "tag": "0040_filtres_prestataires",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1797452408925,
+      "tag": "0041_filtres_prestataires_droit_service",
+      "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1797452593554,
+      "tag": "0042_filtrer_prestataires_recherche_ville",
+      "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1797453211002,
+      "tag": "0043_compter_options_filtres_visibilite_stable",
+      "breakpoints": true
     }
   ]
 }

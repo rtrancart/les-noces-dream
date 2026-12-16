@@ -7,8 +7,15 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Checkbox } from "@/components/ui/checkbox";
 import LocationPicker, { type CitySearchData } from "@/components/LocationPicker";
 import CategoryPicker, { type CategoryOption, getCondensedCategoryNames } from "@/components/CategoryPicker";
-import ProviderCard, { type ProviderCardData } from "@/components/search/ProviderCard";
-import SearchMap from "@/components/search/SearchMap";
+import CartePrestataire, { type PrestataireResultat } from "@/components/search/CartePrestataire";
+import CarteResultats from "@/components/search/CarteResultats";
+
+/** Fiche de recherche : colonnes de la card + clés de filtrage local. */
+type PrestataireRecherche = PrestataireResultat & {
+  zones_intervention: string[];
+  categorie_mere_id: string | null;
+  categorie_fille_id: string | null;
+};
 import { useIsMobile } from "@/hooks/use-mobile";
 import { REGIONS, DOM, getZoneLabel, getCondensedZoneNames } from "@/lib/zonesIntervention";
 import { haversineDistanceKm } from "@/lib/haversine";
@@ -22,7 +29,7 @@ import { useZones, type ZoneRefRow } from "@/contexts/ZonesContext";
 /* ─── Hook: fetch data ──────────────────────────────────── */
 
 function useSearchData() {
-  const [providers, setProviders] = useState<ProviderCardData[]>([]);
+  const [providers, setProviders] = useState<PrestataireRecherche[]>([]);
   const [categoryTree, setCategoryTree] = useState<CategoryOption[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -31,7 +38,7 @@ function useSearchData() {
       const [prestRes, catRes] = await Promise.all([
         supabase
           .from("prestataires_public")
-          .select("id, nom_commercial, slug, description_courte, ville, region, photo_principale_url, note_moyenne, nombre_avis, prix_depart, est_premium, zones_intervention, categorie_mere_id, categorie_fille_id, latitude, longitude, score_tri")
+          .select("id, nom_commercial, slug, description_courte, ville, code_postal, region, photo_principale_url, urls_galerie, note_moyenne, nombre_avis, prix_depart, est_premium, est_verifie, champs_specifiques, taux_reponse, taux_reponse_nb_demandes_90j, zones_intervention, categorie_mere_id, categorie_fille_id, latitude, longitude, score_tri")
           .eq("statut", "actif")
           .order("score_tri", { ascending: false, nullsFirst: false })
           .order("est_premium", { ascending: false })
@@ -65,12 +72,19 @@ function useSearchData() {
             slug: p.slug,
             description_courte: p.description_courte,
             ville: p.ville,
+            code_postal: (p as any).code_postal,
             region: p.region,
             photo_principale_url: p.photo_principale_url,
+            urls_galerie: (p as any).urls_galerie ?? [],
             note_moyenne: p.note_moyenne,
             nombre_avis: p.nombre_avis,
             prix_depart: p.prix_depart,
             est_premium: p.est_premium ?? false,
+            est_verifie: (p as any).est_verifie ?? false,
+            champs_specifiques: (p as any).champs_specifiques ?? {},
+            taux_reponse: (p as any).taux_reponse ?? null,
+            taux_reponse_nb_demandes_90j: (p as any).taux_reponse_nb_demandes_90j ?? null,
+            distance_km: null,
             zones_intervention: (p as any).zones_intervention ?? [],
             categorie_mere_id: (p as any).categorie_mere_id,
             categorie_fille_id: (p as any).categorie_fille_id,
@@ -281,6 +295,17 @@ export default function Recherche() {
       result = result.filter((p) => (p.note_moyenne ?? 0) >= 4.5);
     }
 
+    // Distance affichée sur les cards quand une ville est choisie
+    if (citySearch) {
+      result = result.map((p) => ({
+        ...p,
+        distance_km:
+          p.latitude != null && p.longitude != null
+            ? haversineDistanceKm(citySearch.lat, citySearch.lng, p.latitude, p.longitude)
+            : null,
+      }));
+    }
+
     return result;
   }, [allProviders, categoryIds, locationZones, priceFilters, ratingFilter, citySearch, zoneIndex]);
 
@@ -344,6 +369,24 @@ export default function Recherche() {
 
   const firstFour = showMap && !isMobile ? filteredProviders.slice(0, 4) : [];
   const remaining = showMap && !isMobile ? filteredProviders.slice(4) : filteredProviders;
+
+  /* Paramètres partagés de la vue carte (desktop et mobile). */
+  const nbFiltresRecherche = priceFilters.length + (ratingFilter ? 1 : 0);
+  const lieuLabelCarte = citySearch
+    ? `${citySearch.label} — ${citySearch.radius} km`
+    : seoParts.locLabel === "France"
+      ? null
+      : seoParts.locLabel;
+  const rechercherDansZone = (centre: { lat: number; lng: number }) => {
+    setCitySearch({
+      lat: centre.lat,
+      lng: centre.lng,
+      radius: citySearch?.radius ?? 50,
+      label: "Zone affichée",
+    });
+    setLocationZones([]);
+  };
+  const ouvrirFiltres = () => window.scrollTo({ top: 0, behavior: "smooth" });
 
   if (loading) {
     return (
@@ -522,18 +565,27 @@ export default function Recherche() {
               {!isMobile && showMap && (
                 <div className="grid grid-cols-1 md:grid-cols-[1fr_1fr_1fr] gap-6 mb-8">
                   <div className="md:col-span-2 grid grid-cols-2 gap-6">
-                    {firstFour.map((p) => (
-                      <div
+                    {firstFour.map((p, i) => (
+                      <CartePrestataire
                         key={p.id}
-                        onMouseEnter={() => setHoveredProvider(p.id)}
-                        onMouseLeave={() => setHoveredProvider(null)}
-                      >
-                        <ProviderCard provider={p} />
-                      </div>
+                        prestataire={p}
+                        prioritaire={i === 0}
+                        onSurvol={setHoveredProvider}
+                      />
                     ))}
                   </div>
-                  <div className="hidden md:block sticky top-[200px] h-[calc(100vh-220px)]">
-                    <SearchMap providers={filteredProviders} hoveredId={hoveredProvider} onHover={setHoveredProvider} />
+                  <div className="hidden md:block sticky top-[200px] h-[calc(100vh-220px)] overflow-hidden rounded-xl border border-border">
+                    <CarteResultats
+                      prestataires={filteredProviders}
+                      selectionId={hoveredProvider}
+                      onSelection={setHoveredProvider}
+                      onRechercherZone={rechercherDansZone}
+                      categorieNom={seoParts.catPart}
+                      lieuLabel={lieuLabelCarte}
+                      nbFiltres={nbFiltresRecherche}
+                      onOuvrirFiltres={ouvrirFiltres}
+                      onRetour={() => setShowMap(false)}
+                    />
                   </div>
                 </div>
               )}
@@ -541,13 +593,11 @@ export default function Recherche() {
               {/* Remaining providers grid */}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 md:gap-6">
                 {remaining.map((p) => (
-                  <div
+                  <CartePrestataire
                     key={p.id}
-                    onMouseEnter={() => setHoveredProvider(p.id)}
-                    onMouseLeave={() => setHoveredProvider(null)}
-                  >
-                    <ProviderCard provider={p} />
-                  </div>
+                    prestataire={p}
+                    onSurvol={setHoveredProvider}
+                  />
                 ))}
               </div>
             </>
@@ -599,8 +649,18 @@ export default function Recherche() {
                 <X size={24} />
               </button>
             </div>
-            <div className="flex-1 p-4">
-              <SearchMap providers={filteredProviders} hoveredId={null} onHover={() => {}} />
+            <div className="flex-1">
+              <CarteResultats
+                prestataires={filteredProviders}
+                selectionId={hoveredProvider}
+                onSelection={setHoveredProvider}
+                onRechercherZone={rechercherDansZone}
+                categorieNom={seoParts.catPart}
+                lieuLabel={lieuLabelCarte}
+                nbFiltres={nbFiltresRecherche}
+                onOuvrirFiltres={ouvrirFiltres}
+                onRetour={() => setShowMobileMap(false)}
+              />
             </div>
           </div>
         </>

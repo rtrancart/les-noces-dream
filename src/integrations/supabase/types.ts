@@ -729,6 +729,7 @@ export type Database = {
           condition_valeur: string | null
           created_at: string
           filtrable: boolean
+          filtre_rapide: boolean
           groupe: string | null
           id: string
           label: string
@@ -749,6 +750,7 @@ export type Database = {
           condition_valeur?: string | null
           created_at?: string
           filtrable?: boolean
+          filtre_rapide?: boolean
           groupe?: string | null
           id?: string
           label: string
@@ -768,6 +770,7 @@ export type Database = {
           condition_valeur?: string | null
           created_at?: string
           filtrable?: boolean
+          filtre_rapide?: boolean
           groupe?: string | null
           id?: string
           label?: string
@@ -3861,6 +3864,8 @@ export type Database = {
           slug: string | null
           statut: Database["public"]["Enums"]["statut_prestataire"] | null
           tags: string[] | null
+          taux_reponse: number | null
+          taux_reponse_nb_demandes_90j: number | null
           updated_at: string | null
           url_facebook: string | null
           url_instagram: string | null
@@ -4241,6 +4246,32 @@ export type Database = {
         Returns: string
       }
       cle_zone_normalisee: { Args: { p_valeur: string }; Returns: string }
+      compter_options_filtres: {
+        Args: {
+          p_avec_avis?: boolean
+          p_budget_max?: number
+          p_budget_min?: number
+          p_categorie_fille?: string
+          p_categorie_mere: string
+          p_champs?: Json
+          p_note_min?: number
+          p_rayon_km?: number
+          p_ville_lat?: number
+          p_ville_lng?: number
+          p_zone_region?: string
+          p_zones?: string[]
+        }
+        Returns: {
+          champ: string
+          filtre_rapide: boolean
+          label: string
+          nb: number
+          nb_champ: number
+          option: string
+          ordre_affichage: number
+          type_champ: string
+        }[]
+      }
       date_limite_offre_lancement: {
         Args: { p_invitation: string }
         Returns: string
@@ -4258,6 +4289,52 @@ export type Database = {
       enregistrer_consultation_prestataire: {
         Args: { p_prestataire_id: string }
         Returns: undefined
+      }
+      filtrer_prestataires: {
+        Args: {
+          p_avec_avis?: boolean
+          p_budget_max?: number
+          p_budget_min?: number
+          p_categorie_fille?: string
+          p_categorie_mere: string
+          p_champs?: Json
+          p_decalage?: number
+          p_limite?: number
+          p_note_min?: number
+          p_rayon_km?: number
+          p_tri?: string
+          p_ville_lat?: number
+          p_ville_lng?: number
+          p_ville_texte?: string
+          p_zone_region?: string
+          p_zones?: string[]
+        }
+        Returns: {
+          champs_specifiques: Json
+          code_postal: string
+          description_courte: string
+          distance_km: number
+          est_premium: boolean
+          est_verifie: boolean
+          id: string
+          latitude: number
+          longitude: number
+          nb_total: number
+          nom_commercial: string
+          nombre_avis: number
+          note_moyenne: number
+          photo_principale_url: string
+          prix_depart: number
+          region: string
+          score_tri: number
+          slug: string
+          tags: string[]
+          taux_reponse: number
+          taux_reponse_nb_demandes_90j: number
+          urls_galerie: string[]
+          ville: string
+          zones_intervention: string[]
+        }[]
       }
       formater_champs_specifiques_ia: {
         Args: { p_cat_fille: string; p_cat_mere: string; p_champs: Json }
@@ -4537,6 +4614,48 @@ export type Database = {
         Returns: undefined
       }
       prestataire_est_actif: { Args: { _id: string }; Returns: boolean }
+      prestataires_zone_budget: {
+        Args: {
+          p_avec_avis?: boolean
+          p_budget_max?: number
+          p_budget_min?: number
+          p_categorie_fille?: string
+          p_categorie_mere: string
+          p_ignorer_budget?: boolean
+          p_ignorer_note?: boolean
+          p_note_min?: number
+          p_rayon_km?: number
+          p_ville_lat?: number
+          p_ville_lng?: number
+          p_zone_region?: string
+          p_zones?: string[]
+        }
+        Returns: {
+          champs_specifiques: Json
+          code_postal: string
+          description_courte: string
+          distance_km: number
+          est_premium: boolean
+          est_verifie: boolean
+          id: string
+          latitude: number
+          longitude: number
+          nom_commercial: string
+          nombre_avis: number
+          note_moyenne: number
+          photo_principale_url: string
+          prix_depart: number
+          region: string
+          score_tri: number
+          slug: string
+          tags: string[]
+          taux_reponse: number
+          taux_reponse_nb_demandes_90j: number
+          urls_galerie: string[]
+          ville: string
+          zones_intervention: string[]
+        }[]
+      }
       purge_sessions_fiche_expirees: {
         Args: Record<PropertyKey, never>
         Returns: number

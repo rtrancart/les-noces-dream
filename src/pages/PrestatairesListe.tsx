@@ -1,11 +1,19 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useSearchParams, Link } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { List, Map as MapIcon, SlidersHorizontal, X } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
-import ProviderCard, { type ProviderCardData } from "@/components/search/ProviderCard";
+import CartePrestataire, { type PrestataireResultat } from "@/components/search/CartePrestataire";
+import CarteResultats from "@/components/search/CarteResultats";
+import PanneauFiltres, {
+  champsVisibles,
+  metaCompte,
+  type OptionCompte,
+} from "@/components/search/PanneauFiltres";
+import LocationPicker from "@/components/LocationPicker";
 import { resolveZoneSlug, ZoneApiError, type ResolvedZone } from "@/lib/zoneResolver";
 import { useZones } from "@/contexts/ZonesContext";
 import { usePrerenderStatus } from "@/contexts/PrerenderContext";
-import { haversineDistanceKm } from "@/lib/haversine";
 import SeoHead from "@/components/SeoHead";
 import JsonLd from "@/components/JsonLd";
 import CategorieEditorial from "@/components/seo/CategorieEditorial";
@@ -14,15 +22,30 @@ import {
   buildBreadcrumbJsonLd,
   buildFaqPageJsonLd,
 } from "@/lib/jsonld";
+import { trackEvent } from "@/lib/analytics";
+import { getCondensedZoneNames } from "@/lib/zonesIntervention";
 import {
-  altPhoto,
+  FILTRES_INITIAUX,
+  LIBELLES_TRI,
+  LOT_RESULTATS,
+  aDesFiltres,
+  elargirRayon,
+  ecrireFiltres,
+  lireFiltres,
+  nbFiltresActifs,
+  peutElargirRayon,
+  retirerDernierFiltre,
+  trisDisponibles,
+  versParametresRpc,
+  type EtatFiltres,
+} from "@/lib/filtresPrestataires";
+import {
   injecteNombre,
   metaDescriptionAuto,
   metaTitreAuto,
   singulier,
   sousTitre,
   titreEditorial,
-  titreGrille,
   titreH1,
   titreTypes,
   type ZoneLabel,
@@ -71,6 +94,8 @@ interface RegionRow {
   nom_region: string;
 }
 
+type LigneResultat = PrestataireResultat & { nb_total: number };
+
 const SITE_URL =
   typeof window !== "undefined" ? window.location.origin : "https://lesnoces.net";
 
@@ -86,32 +111,81 @@ function parseFaq(value: unknown): FaqItem[] {
     .filter((q) => q.question && q.reponse);
 }
 
-/* ───────── Page ───────── */
+/** Correspondance responsive : la carte côte à côte n'existe qu'à partir de 1024 px. */
+function useMinWidth(min: number): boolean {
+  const [ok, setOk] = useState(() =>
+    typeof window !== "undefined" ? window.matchMedia(`(min-width:${min}px)`).matches : false,
+  );
+  useEffect(() => {
+    const mq = window.matchMedia(`(min-width:${min}px)`);
+    const maj = () => setOk(mq.matches);
+    mq.addEventListener("change", maj);
+    return () => mq.removeEventListener("change", maj);
+  }, [min]);
+  return ok;
+}
 
 export default function PrestatairesListe() {
   const { slugMere = "", slug2 } = useParams<{ slugMere: string; slug2?: string }>();
-  const [searchParams] = useSearchParams();
-  const rayon = Math.max(1, Math.min(500, parseInt(searchParams.get("rayon") ?? "50", 10) || 50));
+  const [searchParams, setSearchParams] = useSearchParams();
+  const rayonRoute = Math.max(
+    1,
+    Math.min(500, parseInt(searchParams.get("rayon") ?? "50", 10) || 50),
+  );
   const { bySlug: zoneIndex, loaded: zonesLoaded } = useZones();
+  const grandEcran = useMinWidth(1024);
 
   const [categorieMere, setCategorieMere] = useState<CategorieRow | null>(null);
   const [categorieFille, setCategorieFille] = useState<CategorieRow | null>(null);
   const [zone, setZone] = useState<ResolvedZone | null>(null);
-  const [providers, setProviders] = useState<ProviderCardData[]>([]);
   const [routeLoading, setRouteLoading] = useState(true);
-  const [providersLoading, setProvidersLoading] = useState(true);
   const [extrasLoading, setExtrasLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
-  /** API failure fallback: text-search on ville ILIKE %slug% */
   const [fallbackSlug, setFallbackSlug] = useState<string | null>(null);
 
-  /** Nombre de prestataires actifs de la catégorie, lu en base (vue compteurs). */
   const [nbActifs, setNbActifs] = useState<number | null>(null);
   const [filles, setFilles] = useState<FilleRow[]>([]);
   const [articles, setArticles] = useState<ArticleRow[]>([]);
   const [regions, setRegions] = useState<RegionRow[]>([]);
 
-  /* Resolve route → catégorie / zone */
+  const [lots, setLots] = useState(1);
+  const [panneauOuvert, setPanneauOuvert] = useState(false);
+  const [carteMobileOuverte, setCarteMobileOuverte] = useState(false);
+  const [selectionId, setSelectionId] = useState<string | null>(null);
+  const [introOuverte, setIntroOuverte] = useState(false);
+  const derniereCle = useRef<string | null>(null);
+
+  const etatUrl = useMemo(() => lireFiltres(searchParams), [searchParams]);
+
+  /** La zone portée par la route (/prestataires/cat/paris) sert de lieu par défaut. */
+  const etat: EtatFiltres = useMemo(() => {
+    if (!zone || etatUrl.ville || etatUrl.zones.length) return etatUrl;
+    if (zone.type === "ville" && zone.lat != null && zone.lng != null) {
+      return {
+        ...etatUrl,
+        ville: { lat: zone.lat, lng: zone.lng, radius: rayonRoute, label: zone.label },
+      };
+    }
+    if (zone.zoneValue) return { ...etatUrl, zones: [zone.zoneValue] };
+    return etatUrl;
+  }, [etatUrl, zone, rayonRoute]);
+
+  const paramsRpc = useMemo(() => versParametresRpc(etat), [etat]);
+  const cleFiltres = useMemo(
+    () => JSON.stringify([paramsRpc, zone?.slug, fallbackSlug, categorieFille?.id]),
+    [paramsRpc, zone?.slug, fallbackSlug, categorieFille?.id],
+  );
+
+  useEffect(() => {
+    setLots(1);
+  }, [cleFiltres]);
+
+  const appliquerFiltres = (prochain: EtatFiltres, evenement?: string) => {
+    setSearchParams((courant) => ecrireFiltres(prochain, courant), { replace: false });
+    if (evenement) trackEvent(evenement, { nb_filtres: nbFiltresActifs(prochain) });
+  };
+
+  /* ───────── Résolution de la route ───────── */
   useEffect(() => {
     if (!zonesLoaded) return;
     let cancelled = false;
@@ -122,7 +196,6 @@ export default function PrestatairesListe() {
     setFallbackSlug(null);
 
     (async () => {
-      // 1. Categorie mère
       const { data: mere } = await supabase
         .from("categories")
         .select(CATEGORIE_SELECT)
@@ -138,7 +211,6 @@ export default function PrestatairesListe() {
       }
       setCategorieMere(mere as CategorieRow);
 
-      // 2. slug2 → fille OU zone
       if (slug2) {
         const { data: fille } = await supabase
           .from("categories")
@@ -154,19 +226,12 @@ export default function PrestatairesListe() {
           try {
             const resolved = await resolveZoneSlug(slug2, zoneIndex);
             if (cancelled) return;
-            if (!resolved) {
-              // geo API responded with 0 results → may still be 404, but
-              // let providers fetch with text-fallback decide.
-              setFallbackSlug(slug2);
-            } else {
-              setZone(resolved);
-            }
+            if (!resolved) setFallbackSlug(slug2);
+            else setZone(resolved);
           } catch (e) {
             if (cancelled) return;
-            if (e instanceof ZoneApiError) {
-              // network/timeout → text fallback
-              setFallbackSlug(slug2);
-            } else {
+            if (e instanceof ZoneApiError) setFallbackSlug(slug2);
+            else {
               setNotFound(true);
               setRouteLoading(false);
               return;
@@ -183,98 +248,72 @@ export default function PrestatairesListe() {
     };
   }, [slugMere, slug2, zonesLoaded, zoneIndex]);
 
-  /* Fetch prestataires */
-  useEffect(() => {
-    if (!categorieMere || routeLoading) return;
-    let cancelled = false;
-    setProvidersLoading(true);
+  /* ───────── Résultats filtrés, paginés en base ───────── */
+  const {
+    data: lignes,
+    isLoading: resultatsLoading,
+    isPlaceholderData,
+  } = useQuery({
+    queryKey: [
+      "prestataires-resultats",
+      categorieMere?.id,
+      categorieFille?.id,
+      cleFiltres,
+      lots,
+    ],
+    enabled: !!categorieMere && !routeLoading,
+    placeholderData: (precedent) => precedent,
+    queryFn: async () => {
+      const { data, error } = await supabase.rpc("filtrer_prestataires", {
+        p_categorie_mere: categorieMere!.id,
+        p_categorie_fille: categorieFille?.id ?? null,
+        p_zone_region: zone?.type === "ville" ? (zone.regionZoneValue ?? null) : null,
+        p_ville_texte: fallbackSlug ? fallbackSlug.replace(/-/g, " ") : null,
+        p_limite: lots * LOT_RESULTATS,
+        p_decalage: 0,
+        ...paramsRpc,
+      });
+      if (error) throw error;
+      return (data ?? []) as LigneResultat[];
+    },
+  });
 
-    (async () => {
-      let q = supabase
-        .from("prestataires_public")
-        .select(
-          "id, nom_commercial, slug, description_courte, ville, region, photo_principale_url, note_moyenne, nombre_avis, prix_depart, est_premium, zones_intervention, latitude, longitude, categorie_mere_id, categorie_fille_id, score_tri"
-        )
-        .eq("statut", "actif")
-        .order("score_tri", { ascending: false, nullsFirst: false })
-        .order("est_premium", { ascending: false })
-        .order("note_moyenne", { ascending: false });
+  const resultats = useMemo(() => lignes ?? [], [lignes]);
+  const nbTotal = resultats[0]?.nb_total ?? 0;
 
-      if (categorieFille) {
-        q = q.eq("categorie_fille_id", categorieFille.id);
-      } else {
-        q = q.eq("categorie_mere_id", categorieMere.id);
-      }
+  /* ───────── Compteurs d'options (seuils de visibilité) ───────── */
+  const { data: comptesBruts } = useQuery({
+    queryKey: ["prestataires-options", categorieMere?.id, categorieFille?.id, cleFiltres],
+    enabled: !!categorieMere && !routeLoading && !fallbackSlug,
+    queryFn: async () => {
+      // Le comptage ne connaît pas le tri : le paramètre serait rejeté.
+      const { p_tri: _tri, ...paramsComptage } = paramsRpc;
+      const { data, error } = await supabase.rpc("compter_options_filtres", {
+        p_categorie_mere: categorieMere!.id,
+        p_categorie_fille: categorieFille?.id ?? null,
+        ...paramsComptage,
+      });
+      if (error) throw error;
+      return (data ?? []) as OptionCompte[];
+    },
+  });
+  const comptes = useMemo(() => comptesBruts ?? [], [comptesBruts]);
 
-      // Text-search fallback: filter by ville ILIKE %slug%
-      if (fallbackSlug) {
-        const term = fallbackSlug.replace(/-/g, " ");
-        q = q.ilike("ville", `%${term}%`);
-      }
+  /* ───────── Slugs complets pour le JSON-LD (découverte de toutes les fiches) ───────── */
+  const { data: slugsTous } = useQuery({
+    queryKey: ["prestataires-slugs", categorieMere?.id, categorieFille?.id],
+    enabled: !!categorieMere && !routeLoading,
+    queryFn: async () => {
+      let q = supabase.from("prestataires_public").select("slug, nom_commercial");
+      q = categorieFille
+        ? q.eq("categorie_fille_id", categorieFille.id)
+        : q.eq("categorie_mere_id", categorieMere!.id);
+      const { data } = await q.order("slug", { ascending: true }).limit(1000);
+      return (data ?? []) as { slug: string; nom_commercial: string }[];
+    },
+  });
 
-      const { data } = await q;
-      if (cancelled || !data) return;
-
-      let result = data as any[];
-
-      if (zone) {
-        if (zone.type === "ville") {
-          result = result.filter((p) => {
-            const inRadius =
-              p.latitude != null &&
-              p.longitude != null &&
-              zone.lat != null &&
-              zone.lng != null &&
-              haversineDistanceKm(zone.lat, zone.lng, p.latitude, p.longitude) <= rayon;
-            const zi: string[] = p.zones_intervention ?? [];
-            const coversRegion =
-              !!zone.regionZoneValue && zi.includes(zone.regionZoneValue);
-            const franceEntiere = zi.includes("france_entiere");
-            return inRadius || coversRegion || franceEntiere;
-          });
-        } else {
-          // region OR departement
-          result = result.filter((p) => {
-            const zi: string[] = p.zones_intervention ?? [];
-            if (zi.includes("france_entiere")) return true;
-            if (zone.zoneValue && zi.includes(zone.zoneValue)) return true;
-            if (zone.type === "region" && p.region === zone.regionLabel) return true;
-            if (
-              zone.type === "departement" &&
-              zone.regionZoneValue &&
-              zi.includes(zone.regionZoneValue)
-            )
-              return true;
-            if (zone.type === "departement" && p.region === zone.regionLabel) return true;
-            return false;
-          });
-        }
-      }
-
-      setProviders(
-        result.map((p) => ({
-          id: p.id,
-          nom_commercial: p.nom_commercial,
-          slug: p.slug,
-          description_courte: p.description_courte,
-          ville: p.ville,
-          region: p.region,
-          photo_principale_url: p.photo_principale_url,
-          note_moyenne: p.note_moyenne,
-          nombre_avis: p.nombre_avis,
-          prix_depart: p.prix_depart,
-          est_premium: p.est_premium ?? false,
-        }))
-      );
-      setProvidersLoading(false);
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [categorieMere, categorieFille, zone, rayon, routeLoading, fallbackSlug]);
-
-  /* Compteur, catégories filles, articles liés, régions — maillage interne */
+  /* ───────── Compteurs, filles, articles, régions ───────── */
   useEffect(() => {
     if (!categorieMere || routeLoading) return;
     let cancelled = false;
@@ -282,7 +321,6 @@ export default function PrestatairesListe() {
 
     (async () => {
       const cible = categorieFille ?? categorieMere;
-
       const [compteurs, fillesRes, articlesRes, regionsRes] = await Promise.all([
         supabase
           .from("categories_compteurs")
@@ -309,7 +347,6 @@ export default function PrestatairesListe() {
       ]);
 
       if (cancelled) return;
-
       const compteurMap = new Map<string, number>(
         (compteurs.data ?? []).map((c: any) => [c.id, c.nb_prestataires_actifs ?? 0]),
       );
@@ -354,33 +391,28 @@ export default function PrestatairesListe() {
     return { type: zone.type as ZoneLabel["type"], label: zone.label };
   }, [zone]);
 
-  /** Nombre affiché : compteur base hors filtre géographique, sinon résultats. */
-  const nbAffiche = zone || fallbackSlug ? providers.length : (nbActifs ?? providers.length);
+  const lieuLabel = useMemo(() => {
+    if (etat.ville) return `${etat.ville.label} — ${etat.ville.radius} km`;
+    if (etat.zones.length) return getCondensedZoneNames(etat.zones).join(", ");
+    return null;
+  }, [etat.ville, etat.zones]);
 
-  /* H1 + intro + SEO */
+  const filtresActifs = aDesFiltres(etat);
+  const nbAffiche = filtresActifs || zone || fallbackSlug ? nbTotal : (nbActifs ?? nbTotal);
+
   const seo = useMemo(() => {
     if (!categorieMere || !catCible) return null;
-    const metaZone = fallbackSlug
-      ? fallbackSlug
-      : zone
-        ? zone.label
-        : "France";
-
-    const h1 = fallbackSlug
-      ? `Résultats pour «\u00a0${fallbackSlug}\u00a0»`
-      : titreH1(catCible, zoneLabel);
-
+    const metaZone = fallbackSlug ? fallbackSlug : zone ? zone.label : "France";
+    const h1 = fallbackSlug ? `Résultats pour « ${fallbackSlug} »` : titreH1(catCible, zoneLabel);
     const metaTitle = catCible.meta_title?.trim()
       ? catCible.meta_title.trim()
       : metaTitreAuto(catCible, metaZone);
     const metaDescription = catCible.meta_description?.trim()
       ? injecteNombre(catCible.meta_description.trim(), nbAffiche)
       : metaDescriptionAuto(catCible, nbAffiche, metaZone);
-
     const canonicalPath = slug2
       ? `/prestataires/${slugMere}/${slug2}`
       : `/prestataires/${slugMere}`;
-
     return {
       h1,
       metaTitle,
@@ -391,26 +423,26 @@ export default function PrestatairesListe() {
     };
   }, [categorieMere, catCible, zone, zoneLabel, nbAffiche, slugMere, slug2, fallbackSlug]);
 
-  /* ───── Render ───── */
-
-  // Hard 404: catégorie mère unknown, or fallback text-search returned nothing
   const hardNotFound =
     notFound ||
-    (!routeLoading &&
-      !providersLoading &&
-      fallbackSlug &&
-      providers.length === 0 &&
-      !zone);
+    (!routeLoading && !resultatsLoading && !!fallbackSlug && nbTotal === 0 && !zone);
 
-  // Prêt seulement quand catégorie, comptage, prestataires, éditorial et
-  // maillage sont résolus : le snapshot ne doit jamais être capturé partiel.
   usePrerenderStatus(
     hardNotFound
       ? "error"
-      : routeLoading || providersLoading || extrasLoading || !seo
+      : routeLoading || resultatsLoading || extrasLoading || !seo
         ? "loading"
         : "ready",
   );
+
+  const nbAvecPrix = metaCompte(comptes, "__budget");
+  const nbAvecNote = metaCompte(comptes, "__note");
+  const tris = trisDisponibles(nbAvecPrix, nbAvecNote, !!lieuLabel);
+  const chipsRapides = useMemo(
+    () => champsVisibles(comptes).filter((c) => c.filtre_rapide).slice(0, 5),
+    [comptes],
+  );
+  const champsPourTags = useMemo(() => champsVisibles(comptes), [comptes]);
 
   if (hardNotFound) {
     return (
@@ -437,9 +469,7 @@ export default function PrestatairesListe() {
     );
   }
 
-  // Skeleton placeholder while route or providers are loading
-  const showSkeleton = routeLoading || providersLoading || !seo || !catCible;
-
+  const showSkeleton = routeLoading || !seo || !catCible;
   const seoIntro = injecteNombre(catCible?.seo_intro, nbAffiche);
   const seoBody = catCible?.seo_body?.trim() || catCible?.contenu_seo?.trim() || "";
   const majDate = catCible?.updated_at
@@ -466,6 +496,93 @@ export default function PrestatairesListe() {
       ]
     : [];
 
+  const listeResultats = (
+    <>
+      {resultatsLoading && !resultats.length ? (
+        <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 xl:grid-cols-3">
+          {Array.from({ length: 6 }).map((_, i) => (
+            <div key={i} className="overflow-hidden rounded-lg border border-border bg-card">
+              <div className="aspect-[4/3] animate-pulse bg-muted" />
+              <div className="space-y-2 p-4">
+                <div className="h-4 w-3/4 animate-pulse rounded bg-muted" />
+                <div className="h-3 w-1/2 animate-pulse rounded bg-muted" />
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : resultats.length === 0 ? (
+        <div className="rounded-xl border border-border bg-card px-6 py-14 text-center">
+          <h2 className="mb-2 font-serif text-2xl text-foreground">
+            Aucun prestataire ne correspond à ces critères
+          </h2>
+          <p className="mx-auto mb-6 max-w-md font-sans text-sm text-muted-foreground">
+            Retirez le dernier filtre posé ou élargissez la zone de recherche pour retrouver des
+            résultats.
+          </p>
+          <div className="flex flex-wrap justify-center gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                const prochain = retirerDernierFiltre(etat, derniereCle.current);
+                derniereCle.current = null;
+                appliquerFiltres(prochain, "filter_apply");
+              }}
+              className="min-h-[44px] rounded-lg bg-primary px-5 font-sans text-sm font-semibold text-primary-foreground"
+            >
+              Retirer le dernier filtre
+            </button>
+            {peutElargirRayon(etat) && (
+              <button
+                type="button"
+                onClick={() => appliquerFiltres(elargirRayon(etat), "filter_apply")}
+                className="min-h-[44px] rounded-lg border border-border px-5 font-sans text-sm font-semibold text-foreground"
+              >
+                Élargir le rayon
+              </button>
+            )}
+          </div>
+        </div>
+      ) : (
+        <>
+          <div
+            className={`grid grid-cols-1 gap-6 sm:grid-cols-2 ${
+              grandEcran ? "xl:grid-cols-2" : "xl:grid-cols-3"
+            } ${isPlaceholderData ? "opacity-60 transition-opacity" : ""}`}
+          >
+            {resultats.map((p, i) => (
+              <CartePrestataire
+                key={p.id}
+                prestataire={p}
+                categorieLabel={catCible ? singulier(catCible) : null}
+                champsPourTags={champsPourTags}
+                prioritaire={i === 0}
+                onSurvol={setSelectionId}
+              />
+            ))}
+          </div>
+
+          <div className="mt-8 flex flex-col items-center gap-2">
+            <p className="font-sans text-sm text-muted-foreground">
+              {resultats.length} sur {nbTotal} affichés
+            </p>
+            {resultats.length < nbTotal && (
+              <button
+                type="button"
+                onClick={() => {
+                  setLots((l) => l + 1);
+                  trackEvent("load_more", { nb_affiches: resultats.length + LOT_RESULTATS });
+                }}
+                className="min-h-[44px] rounded-lg border border-border px-6 font-sans text-sm font-semibold text-foreground hover:border-or-riche hover:text-or-riche"
+              >
+                Voir plus
+              </button>
+            )}
+          </div>
+        </>
+      )}
+    </>
+  );
+
   return (
     <div className="min-h-screen bg-background">
       {seo && catCible && (
@@ -475,6 +592,7 @@ export default function PrestatairesListe() {
             description={seo.metaDescription}
             canonicalUrl={seo.canonicalUrl}
             siteName="LesNoces.net"
+            noindex={filtresActifs}
           />
           <JsonLd
             schema={[
@@ -482,7 +600,7 @@ export default function PrestatairesListe() {
                 name: seo.h1,
                 description: seo.metaDescription,
                 canonicalPath: seo.canonicalPath,
-                items: providers.map((p, i) => ({
+                items: (slugsTous ?? resultats).map((p, i) => ({
                   name: p.nom_commercial,
                   slug: p.slug,
                   position: i + 1,
@@ -495,8 +613,90 @@ export default function PrestatairesListe() {
         </>
       )}
 
-      <div className="max-w-[1400px] mx-auto px-4 md:px-8 py-8 md:py-12">
-        {/* Fil d'ariane */}
+      <div className="mx-auto max-w-[1500px] px-4 py-6 md:px-8 md:py-10">
+        {/* Pastille de recherche : catégorie + lieu, module existant inchangé */}
+        {catCible && (
+          <div className="mb-5 flex flex-col gap-3 rounded-2xl border border-border bg-card px-4 py-3 sm:flex-row sm:items-center">
+            <span className="shrink-0 font-serif text-lg text-foreground">{catCible.nom}</span>
+            <span className="hidden h-6 w-px bg-border sm:block" aria-hidden="true" />
+            <div className="min-w-0 flex-1">
+              <LocationPicker
+                value={etat.zones}
+                citySearch={etat.ville}
+                onChange={(zones) => {
+                  derniereCle.current = "zones";
+                  appliquerFiltres({ ...etat, zones, ville: null }, "filter_apply");
+                }}
+                onCitySearchChange={(ville) => {
+                  derniereCle.current = "ville";
+                  appliquerFiltres({ ...etat, ville, zones: [] }, "filter_apply");
+                }}
+                placeholder="Ville, région ou département"
+              />
+            </div>
+          </div>
+        )}
+
+        {/* Chips rapides + accès aux filtres */}
+        <div className="mb-6 flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setPanneauOuvert(true)}
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-border bg-card px-4 font-sans text-sm font-medium text-foreground hover:border-or-riche"
+          >
+            <SlidersHorizontal size={16} />
+            Filtres
+            {nbFiltresActifs(etat) > 0 && (
+              <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-or-riche px-1 font-sans text-[11px] text-white">
+                {nbFiltresActifs(etat)}
+              </span>
+            )}
+          </button>
+          {chipsRapides.map((chip) => {
+            const actif =
+              chip.type_champ === "booleen"
+                ? etat.champs[chip.cle] === true
+                : Array.isArray(etat.champs[chip.cle]) &&
+                  (etat.champs[chip.cle] as string[]).length > 0;
+            return (
+              <button
+                key={chip.cle}
+                type="button"
+                aria-pressed={actif}
+                onClick={() => {
+                  if (chip.type_champ !== "booleen") {
+                    setPanneauOuvert(true);
+                    return;
+                  }
+                  const champs = { ...etat.champs };
+                  if (actif) delete champs[chip.cle];
+                  else champs[chip.cle] = true;
+                  derniereCle.current = chip.cle;
+                  appliquerFiltres({ ...etat, champs }, "quick_filter_toggle");
+                }}
+                className={`inline-flex min-h-[44px] items-center rounded-full border px-4 font-sans text-sm transition-colors ${
+                  actif
+                    ? "border-or-riche bg-or-riche text-white"
+                    : "border-border bg-card text-foreground hover:border-or-riche"
+                }`}
+              >
+                {chip.label}
+              </button>
+            );
+          })}
+          {filtresActifs && (
+            <button
+              type="button"
+              onClick={() => appliquerFiltres(FILTRES_INITIAUX, "filter_apply")}
+              className="inline-flex min-h-[44px] items-center gap-1 font-sans text-sm text-muted-foreground hover:text-foreground"
+            >
+              <X size={14} />
+              Tout effacer
+            </button>
+          )}
+        </div>
+
+        {/* Fil d'Ariane */}
         {categorieMere && (
           <nav aria-label="Fil d'ariane" className="mb-5">
             <ol className="flex flex-wrap items-center gap-2 font-sans text-xs text-muted-foreground">
@@ -505,7 +705,7 @@ export default function PrestatairesListe() {
                 return (
                   <li key={item.url} className="flex items-center gap-2">
                     {last ? (
-                      <span className="text-foreground font-semibold">{item.name}</span>
+                      <span className="font-semibold text-foreground">{item.name}</span>
                     ) : (
                       <>
                         <Link to={item.url} className="hover:text-or-riche hover:underline">
@@ -521,97 +721,131 @@ export default function PrestatairesListe() {
           </nav>
         )}
 
-        <header className="mb-8">
+        <header className="mb-6">
           {seo ? (
             <>
-              <h1 className="font-serif text-3xl md:text-4xl text-foreground mb-3">
-                {seo.h1}
-              </h1>
-              <p className="font-sans text-base text-muted-foreground max-w-3xl">
+              <h1 className="mb-3 font-serif text-3xl text-foreground md:text-4xl">{seo.h1}</h1>
+              <p className="max-w-3xl font-sans text-base text-muted-foreground">
                 {sousTitre(nbAffiche)}
               </p>
             </>
           ) : (
             <>
-              <div className="h-9 w-2/3 max-w-xl bg-muted rounded animate-pulse mb-3" />
-              <div className="h-5 w-1/2 max-w-md bg-muted rounded animate-pulse" />
+              <div className="mb-3 h-9 w-2/3 max-w-xl animate-pulse rounded bg-muted" />
+              <div className="h-5 w-1/2 max-w-md animate-pulse rounded bg-muted" />
             </>
           )}
         </header>
 
-        {/* Réponse d'emblée */}
+        {/* L'essentiel : replié, mais toujours présent dans le HTML */}
         {seoIntro && (
-          <section className="mb-8 rounded-xl bg-secondary/40 border border-border px-5 py-5 md:px-7 md:py-6">
-            <p className="font-sans text-[11px] uppercase tracking-[0.18em] text-muted-foreground mb-3">
+          <section className="mb-8 rounded-xl border border-border bg-secondary/40 px-5 py-5 md:px-7">
+            <p className="mb-3 font-sans text-[11px] uppercase tracking-[0.18em] text-muted-foreground">
               L'essentiel
             </p>
-            <div className="font-sans text-[15px] leading-relaxed text-foreground whitespace-pre-line">
+            <div
+              className={`whitespace-pre-line font-sans text-[15px] leading-relaxed text-foreground ${
+                introOuverte ? "" : "line-clamp-3"
+              }`}
+            >
               {seoIntro}
             </div>
+            <button
+              type="button"
+              onClick={() => setIntroOuverte((v) => !v)}
+              aria-expanded={introOuverte}
+              className="mt-3 min-h-[44px] font-sans text-sm font-semibold text-or-riche hover:underline"
+            >
+              {introOuverte ? "Réduire" : "En savoir plus"}
+            </button>
           </section>
         )}
 
         {fallbackSlug && !showSkeleton && (
-          <div className="mb-6 px-4 py-3 bg-muted/50 border border-border rounded text-sm font-sans text-muted-foreground">
+          <div className="mb-6 rounded border border-border bg-muted/50 px-4 py-3 font-sans text-sm text-muted-foreground">
             Résultats approximatifs pour «&nbsp;{fallbackSlug}&nbsp;».
           </div>
         )}
 
-        {/* Grille */}
-        {!showSkeleton && catCible && providers.length > 0 && (
-          <h2 className="font-serif text-2xl text-foreground mb-5">
-            {titreGrille(catCible, providers.length, seo?.metaZone ?? null)}
-          </h2>
-        )}
-
-        {showSkeleton ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
-            {Array.from({ length: 8 }).map((_, i) => (
-              <div
-                key={i}
-                className="rounded-lg overflow-hidden border border-border bg-card"
+        {/* Barre de résultats : un seul chiffre + tri */}
+        <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+          <p className="font-sans text-sm text-muted-foreground" aria-live="polite">
+            {resultatsLoading && !resultats.length
+              ? "Recherche en cours…"
+              : `${nbTotal} prestataire${nbTotal > 1 ? "s" : ""}`}
+          </p>
+          {tris.length > 1 && (
+            <label className="flex items-center gap-2 font-sans text-sm text-muted-foreground">
+              Trier par
+              <select
+                value={etat.tri}
+                onChange={(e) => {
+                  const tri = e.target.value as EtatFiltres["tri"];
+                  appliquerFiltres({ ...etat, tri });
+                  trackEvent("sort_change", { tri });
+                }}
+                className="min-h-[44px] max-w-full rounded-lg border border-border bg-card px-3 font-sans text-sm text-foreground"
               >
-                <div className="aspect-[4/3] bg-muted animate-pulse" />
-                <div className="p-4 space-y-2">
-                  <div className="h-4 w-3/4 bg-muted rounded animate-pulse" />
-                  <div className="h-3 w-1/2 bg-muted rounded animate-pulse" />
-                  <div className="h-3 w-2/3 bg-muted rounded animate-pulse" />
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : providers.length === 0 ? (
-          <div className="text-center py-16">
-            <p className="font-sans text-muted-foreground">
-              Aucun prestataire trouvé pour ces critères.
-            </p>
+                {tris.map((t) => (
+                  <option key={t} value={t}>
+                    {LIBELLES_TRI[t]}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </div>
+
+        {/* Liste + carte côte à côte à partir de 1024 px */}
+        {grandEcran && resultats.length > 0 ? (
+          <div className="grid grid-cols-[minmax(0,1fr)_420px] gap-6 xl:grid-cols-[minmax(0,1fr)_480px]">
+            <div>{listeResultats}</div>
+            <div className="sticky top-4 h-[calc(100vh-2rem)] overflow-hidden rounded-xl border border-border">
+              <CarteResultats
+                prestataires={resultats}
+                selectionId={selectionId}
+                onSelection={setSelectionId}
+                onRechercherZone={(centre) => {
+                  appliquerFiltres(
+                    {
+                      ...etat,
+                      ville: {
+                        lat: centre.lat,
+                        lng: centre.lng,
+                        radius: etat.ville?.radius ?? 50,
+                        label: "Zone affichée",
+                      },
+                      zones: [],
+                    },
+                    "filter_apply",
+                  );
+                }}
+                categorieNom={catCible?.nom ?? "Prestataires"}
+                lieuLabel={lieuLabel}
+                nbFiltres={nbFiltresActifs(etat)}
+                onOuvrirFiltres={() => setPanneauOuvert(true)}
+                onRetour={() => setSelectionId(null)}
+              />
+            </div>
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
-            {providers.map((p) => (
-              <ProviderCard
-                key={p.id}
-                provider={p}
-                categorieLabel={catCible ? singulier(catCible) : null}
-              />
-            ))}
-          </div>
+          listeResultats
         )}
 
         {/* Éditorial */}
         {!showSkeleton && catCible && seoBody && (
           <section className="mt-16">
-            <h2 className="font-serif text-2xl md:text-3xl text-foreground mb-5">
+            <h2 className="mb-5 font-serif text-2xl text-foreground md:text-3xl">
               {titreEditorial(catCible)}
             </h2>
             <CategorieEditorial source={seoBody} />
           </section>
         )}
 
-        {/* Types de … — maillage vers les catégories filles */}
+        {/* Maillage vers les catégories filles */}
         {!showSkeleton && catCible && filles.length > 0 && (
           <section className="mt-12">
-            <h3 className="font-serif text-lg text-foreground mb-4">
+            <h3 className="mb-4 font-serif text-lg text-foreground">
               {titreTypes(categorieMere ?? catCible)}
             </h3>
             <ul className="flex flex-wrap gap-3">
@@ -619,7 +853,7 @@ export default function PrestatairesListe() {
                 <li key={f.id}>
                   <Link
                     to={`/prestataires/${slugMere}/${f.slug}`}
-                    className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-4 py-2 font-sans text-sm text-foreground hover:border-or-riche hover:text-or-riche transition-colors"
+                    className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-4 py-2 font-sans text-sm text-foreground transition-colors hover:border-or-riche hover:text-or-riche"
                   >
                     {f.nom}
                     {f.nb > 0 && (
@@ -635,7 +869,7 @@ export default function PrestatairesListe() {
         {/* FAQ */}
         {!showSkeleton && faq.length > 0 && (
           <section className="mt-14">
-            <h2 className="font-serif text-2xl md:text-3xl text-foreground mb-5">
+            <h2 className="mb-5 font-serif text-2xl text-foreground md:text-3xl">
               Questions fréquentes
             </h2>
             <div className="space-y-3">
@@ -660,7 +894,7 @@ export default function PrestatairesListe() {
         {/* Maillage régions */}
         {!showSkeleton && catCible && regions.length > 0 && (
           <section className="mt-14">
-            <h2 className="font-serif text-2xl text-foreground mb-4">
+            <h2 className="mb-4 font-serif text-2xl text-foreground md:text-3xl">
               Se marier en région
             </h2>
             <ul className="flex flex-wrap gap-x-5 gap-y-2 font-sans text-sm">
@@ -681,7 +915,7 @@ export default function PrestatairesListe() {
         {/* Articles liés */}
         {!showSkeleton && articles.length > 0 && (
           <section className="mt-14">
-            <h2 className="font-serif text-2xl text-foreground mb-4">
+            <h2 className="mb-4 font-serif text-2xl text-foreground md:text-3xl">
               À lire sur le magazine
             </h2>
             <ul className="space-y-3">
@@ -694,7 +928,7 @@ export default function PrestatairesListe() {
                     {a.titre}
                   </Link>
                   {a.extrait && (
-                    <p className="font-sans text-sm text-muted-foreground line-clamp-2">
+                    <p className="line-clamp-2 font-sans text-sm text-muted-foreground">
                       {a.extrait}
                     </p>
                   )}
@@ -705,11 +939,84 @@ export default function PrestatairesListe() {
         )}
 
         {majDate && !showSkeleton && (
-          <p className="mt-12 font-sans text-xs text-muted-foreground">
-            Mis à jour le {majDate}
-          </p>
+          <p className="mt-12 font-sans text-xs text-muted-foreground">Mis à jour le {majDate}</p>
         )}
       </div>
+
+      {/* Bouton flottant carte : uniquement sous 1024 px */}
+      {!grandEcran && resultats.length > 0 && (
+        <button
+          type="button"
+          onClick={() => {
+            setCarteMobileOuverte(true);
+            trackEvent("view_toggle", { vue: "carte" });
+          }}
+          className="fixed bottom-6 left-1/2 z-40 flex min-h-[48px] -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-full bg-foreground px-5 py-3 font-sans text-sm font-semibold text-background shadow-elevated"
+        >
+          <MapIcon size={18} />
+          Carte
+          <span className="rounded-full bg-background/20 px-2 py-0.5 text-xs">{nbTotal}</span>
+        </button>
+      )}
+
+      {/* Carte plein écran sur mobile */}
+      {!grandEcran && carteMobileOuverte && (
+        <div className="fixed inset-0 z-50 flex flex-col bg-card">
+          <CarteResultats
+            prestataires={resultats}
+            selectionId={selectionId}
+            onSelection={setSelectionId}
+            onRechercherZone={(centre) => {
+              appliquerFiltres(
+                {
+                  ...etat,
+                  ville: {
+                    lat: centre.lat,
+                    lng: centre.lng,
+                    radius: etat.ville?.radius ?? 50,
+                    label: "Zone affichée",
+                  },
+                  zones: [],
+                },
+                "filter_apply",
+              );
+              setCarteMobileOuverte(false);
+            }}
+            categorieNom={catCible?.nom ?? "Prestataires"}
+            lieuLabel={lieuLabel}
+            nbFiltres={nbFiltresActifs(etat)}
+            onOuvrirFiltres={() => setPanneauOuvert(true)}
+            onRetour={() => {
+              setCarteMobileOuverte(false);
+              trackEvent("view_toggle", { vue: "liste" });
+            }}
+          />
+          <button
+            type="button"
+            onClick={() => setCarteMobileOuverte(false)}
+            className="m-3 flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-border font-sans text-sm font-semibold text-foreground"
+          >
+            <List size={16} />
+            Retour à la liste
+          </button>
+        </div>
+      )}
+
+      {categorieMere && (
+        <PanneauFiltres
+          open={panneauOuvert}
+          onOpenChange={setPanneauOuvert}
+          etat={etat}
+          onAppliquer={(prochain) => {
+            derniereCle.current = null;
+            appliquerFiltres(prochain, "filter_apply");
+          }}
+          categorieMereId={categorieMere.id}
+          categorieFilleId={categorieFille?.id ?? null}
+          categorieNom={catCible?.nom.toLocaleLowerCase("fr-FR") ?? "prestataires"}
+          comptes={comptes}
+        />
+      )}
     </div>
   );
 }

@@ -2,15 +2,25 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor, act } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { HelmetProvider } from "react-helmet-async";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 /* ───────── Mocks ───────── */
 
-// Lightweight ProviderCard stub: avoids pulling in FavoriButton + AuthContext
-vi.mock("@/components/search/ProviderCard", () => ({
-  default: ({ provider }: any) => (
-    <div data-testid="provider-card">{provider.nom_commercial}</div>
+// Lightweight card stub: avoids pulling in FavoriButton + AuthContext
+vi.mock("@/components/search/CartePrestataire", () => ({
+  default: ({ prestataire }: any) => (
+    <div data-testid="provider-card">{prestataire.nom_commercial}</div>
   ),
 }));
+// Carte Leaflet, panneau de filtres et autocomplete : inutiles ici, et Leaflet
+// ne fonctionne pas sous jsdom.
+vi.mock("@/components/search/CarteResultats", () => ({ default: () => null }));
+vi.mock("@/components/search/PanneauFiltres", () => ({
+  default: () => null,
+  champsVisibles: () => [],
+  metaCompte: () => 0,
+}));
+vi.mock("@/components/LocationPicker", () => ({ default: () => null }));
 
 // useZones: pretend the admin-zones cache is loaded but empty,
 // so any slug2 falls through to the geo.api.gouv.fr network path.
@@ -107,6 +117,12 @@ vi.mock("@/integrations/supabase/client", () => {
       order() {
         return builder;
       },
+      in() {
+        return builder;
+      },
+      limit() {
+        return builder;
+      },
       async maybeSingle() {
         if (table === "categories") {
           if (filters.parent_id === null && filters.slug === "photographe") {
@@ -136,7 +152,16 @@ vi.mock("@/integrations/supabase/client", () => {
     };
     return builder;
   }
-  return { supabase: { from: (t: string) => makeBuilder(t) } };
+  return {
+    supabase: {
+      from: (t: string) => makeBuilder(t),
+      // La page lit désormais ses résultats via la RPC de filtrage.
+      rpc: async (fn: string) =>
+        fn === "filtrer_prestataires"
+          ? { data: PRESTA_FIXTURES.map((p) => ({ ...p, nb_total: 3 })), error: null }
+          : { data: [], error: null },
+    },
+  };
 });
 
 import PrestatairesListe from "./PrestatairesListe";
@@ -144,12 +169,16 @@ import PrestatairesListe from "./PrestatairesListe";
 function renderAt(path: string) {
   return render(
     <HelmetProvider>
-      <MemoryRouter initialEntries={[path]}>
-        <Routes>
-          <Route path="/prestataires/:slugMere/:slug2" element={<PrestatairesListe />} />
-          <Route path="/prestataires/:slugMere" element={<PrestatairesListe />} />
-        </Routes>
-      </MemoryRouter>
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <MemoryRouter initialEntries={[path]}>
+          <Routes>
+            <Route path="/prestataires/:slugMere/:slug2" element={<PrestatairesListe />} />
+            <Route path="/prestataires/:slugMere" element={<PrestatairesListe />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
     </HelmetProvider>
   );
 }
@@ -277,15 +306,7 @@ describe("PrestatairesListe — fallback behavior", () => {
       )
     );
 
-    render(
-      <HelmetProvider>
-        <MemoryRouter initialEntries={[`/prestataires/photographe/${SLUG}`]}>
-          <Routes>
-            <Route path="/prestataires/:slugMere/:slug2" element={<PrestatairesListe />} />
-          </Routes>
-        </MemoryRouter>
-      </HelmetProvider>
-    );
+    renderAt(`/prestataires/photographe/${SLUG}`);
 
     // Advance the full retry sequence: 3s → 1s pause → 3s.
     await act(async () => {
@@ -345,15 +366,7 @@ describe("PrestatairesListe — fallback behavior", () => {
       vi.fn(() => Promise.reject(new TypeError("Network request failed")))
     );
 
-    render(
-      <HelmetProvider>
-        <MemoryRouter initialEntries={[`/prestataires/photographe/${SLUG}`]}>
-          <Routes>
-            <Route path="/prestataires/:slugMere/:slug2" element={<PrestatairesListe />} />
-          </Routes>
-        </MemoryRouter>
-      </HelmetProvider>
-    );
+    renderAt(`/prestataires/photographe/${SLUG}`);
 
     // Component still schedules a 1s pause between retries via setTimeout;
     // we advance ONLY that delay (NOT 7s) to prove the fallback fires fast.

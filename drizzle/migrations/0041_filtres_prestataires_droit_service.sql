@@ -1,0 +1,3 @@
+GRANT EXECUTE ON FUNCTION public.filtrer_prestataires(uuid, uuid, text[], double precision, double precision, integer, text, integer, integer, real, boolean, jsonb, text, integer, integer) TO service_role;
+GRANT EXECUTE ON FUNCTION public.compter_options_filtres(uuid, uuid, text[], double precision, double precision, integer, text, integer, integer, real, boolean, jsonb) TO service_role;
+GRANT EXECUTE ON FUNCTION public.prestataires_zone_budget(uuid, uuid, text[], double precision, double precision, integer, text, integer, integer, real, boolean, boolean, boolean) TO service_role;

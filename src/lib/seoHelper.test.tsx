@@ -2,6 +2,7 @@ import { describe, it, expect, afterEach, vi } from "vitest";
 import { render, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { HelmetProvider } from "react-helmet-async";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import { buildSeoMeta } from "@/lib/seo";
 
@@ -44,9 +45,20 @@ describe("buildSeoMeta", () => {
 
 /* ───────── Integration: every tag is present in <head> after mount ───────── */
 
-vi.mock("@/components/search/ProviderCard", () => ({
-  default: ({ provider }: any) => <div data-testid="provider-card">{provider.nom_commercial}</div>,
+vi.mock("@/components/search/CartePrestataire", () => ({
+  default: ({ prestataire }: any) => (
+    <div data-testid="provider-card">{prestataire.nom_commercial}</div>
+  ),
 }));
+// La carte Leaflet, le panneau de filtres et l'autocomplete n'ont pas de
+// utilité dans un test de balises SEO : on les remplace par des stubs.
+vi.mock("@/components/search/CarteResultats", () => ({ default: () => null }));
+vi.mock("@/components/search/PanneauFiltres", () => ({
+  default: () => null,
+  champsVisibles: () => [],
+  metaCompte: () => 0,
+}));
+vi.mock("@/components/LocationPicker", () => ({ default: () => null }));
 
 const STABLE_BY_SLUG = new Map();
 const STABLE_BY_ZONE_VALUE = new Map();
@@ -68,6 +80,8 @@ vi.mock("@/integrations/supabase/client", () => {
       is(k: string, v: unknown) { filters[k] = v; return builder; },
       ilike() { return builder; },
       order() { return builder; },
+      in() { return builder; },
+      limit() { return builder; },
       async maybeSingle() {
         if (table === "categories" && filters.slug === "photographe") {
           return {
@@ -110,7 +124,39 @@ vi.mock("@/integrations/supabase/client", () => {
     };
     return builder;
   }
-  return { supabase: { from: (t: string) => makeBuilder(t) } };
+  return {
+    supabase: {
+      from: (t: string) => makeBuilder(t),
+      rpc: async (fn: string) =>
+        fn === "filtrer_prestataires"
+          ? {
+              data: [{
+                id: "p1",
+                nom_commercial: "Studio Lumière",
+                slug: "studio-lumiere",
+                description_courte: null,
+                ville: "Paris",
+                region: "Île-de-France",
+                photo_principale_url: null,
+                urls_galerie: [],
+                note_moyenne: 4.8,
+                nombre_avis: 12,
+                prix_depart: 1500,
+                est_premium: true,
+                est_verifie: false,
+                champs_specifiques: {},
+                taux_reponse: null,
+                taux_reponse_nb_demandes_90j: null,
+                latitude: 48.85,
+                longitude: 2.35,
+                distance_km: null,
+                nb_total: 1,
+              }],
+              error: null,
+            }
+          : { data: [], error: null },
+    },
+  };
 });
 
 import PrestatairesListe from "@/pages/PrestatairesListe";
@@ -138,11 +184,13 @@ describe("SeoHead — every prerendered tag is present in <head> with a non-empt
 
     render(
       <HelmetProvider>
-        <MemoryRouter initialEntries={["/prestataires/photographe"]}>
-          <Routes>
-            <Route path="/prestataires/:slugMere" element={<PrestatairesListe />} />
-          </Routes>
-        </MemoryRouter>
+        <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+          <MemoryRouter initialEntries={["/prestataires/photographe"]}>
+            <Routes>
+              <Route path="/prestataires/:slugMere" element={<PrestatairesListe />} />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>
       </HelmetProvider>
     );
 
