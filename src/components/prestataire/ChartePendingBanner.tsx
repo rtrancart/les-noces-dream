@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { FileSignature } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useSharedPrestataire } from "@/contexts/PrestataireContext";
+import { messageCharteASigner } from "@/lib/charteBandeau";
 
 /**
  * Bandeau or doux affiché tant que le prestataire n'a pas signé la version
@@ -50,6 +51,8 @@ export function ChartePendingBanner() {
 
   if (!pendingVersion) return null;
 
+  const message = messageCharteASigner(prestataire?.charte_exemptee_jusqua ?? null);
+
   return (
     <div
       className="rounded-md border px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
@@ -59,15 +62,11 @@ export function ChartePendingBanner() {
         <FileSignature className="h-5 w-5 shrink-0 mt-0.5" style={{ color: "#A57D27" }} />
         <div className="space-y-0.5">
           <p className="font-sans font-medium text-sm text-foreground">
-            {isFirstSignature
-              ? "Votre fiche n'est pas encore publiée."
-              : "Une nouvelle Charte Qualité est en vigueur."}
+            {isFirstSignature ? message.titre : "Une nouvelle Charte Qualité est en vigueur."}
           </p>
           <p className="font-sans text-xs text-foreground/70">
             {isFirstSignature
-              ? prestataire?.origine === "migration"
-                ? "Signez la Charte Qualité pour rester visible sur LesNoces.net"
-                : "Signez la Charte Qualité pour rendre votre profil visible sur LesNoces.net"
+              ? message.texte
               : "Vous devez la signer pour conserver votre statut de prestataire actif."}
           </p>
         </div>

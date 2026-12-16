@@ -5,7 +5,7 @@ import { useSharedPrestataire } from "@/contexts/PrestataireContext";
 
 /**
  * Bandeau d'accueil affiché aux prestataires :
- *  - juste après la validation de la Charte (?welcome=1)
+ *  - juste après l'activation du compte (?welcome=1), avant toute signature de Charte
  *  - tant que la fiche est en brouillon ou pre_inscrit (complétion en cours)
  *
  * Inclut une mini-checklist de complétion du profil pour guider le prestataire.
@@ -16,10 +16,10 @@ export function WelcomeBanner() {
   const [searchParams] = useSearchParams();
 
   const welcomeParam = searchParams.get("welcome") === "1";
-  const cguOk = !!profile?.cgu_acceptees_le;
+  const charteSignee = !!prestataire?.charte_signee_le;
 
   // On affiche le bandeau si :
-  //  - la charte vient d'être acceptée (paramètre URL) OU
+  //  - le compte vient d'être activé (paramètre URL) OU
   //  - le prestataire n'a pas encore soumis sa fiche (brouillon/pre_inscrit)
   const fichePending =
     !prestataire ||
@@ -27,13 +27,12 @@ export function WelcomeBanner() {
     prestataire.statut === "pre_inscrit" ||
     prestataire.statut === "a_completer";
 
-  if (!cguOk) return null;
   if (!welcomeParam && !fichePending) return null;
 
   const prenom = profile?.prenom ?? "";
 
   const checklist = [
-    { label: "Charte Qualité validée", done: cguOk },
+    { label: "Charte Qualité signée", done: charteSignee },
     { label: "Informations de base (nom, prénom, email)", done: !!profile?.nom && !!profile?.prenom && !!profile?.email },
     { label: "Description et coordonnées", done: !!prestataire?.description && !!prestataire?.telephone },
     { label: "Détail de votre prestation", done: !!prestataire?.prix_depart },
@@ -48,7 +47,9 @@ export function WelcomeBanner() {
           <div>
             <h3 className="font-serif text-xl md:text-2xl">
               {welcomeParam
-                ? `Bienvenue ${prenom}. Votre Charte est validée.`
+                ? charteSignee
+                  ? `Bienvenue${prenom ? " " + prenom : ""}. Votre Charte est signée.`
+                  : `Bienvenue${prenom ? " " + prenom : ""}. Votre compte est activé.`
                 : `${prenom ? prenom + ", vous êtes" : "Vous êtes"} proche du but.`}
             </h3>
             <p className="font-sans text-sm text-muted-foreground mt-1">

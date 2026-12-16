@@ -7,9 +7,10 @@ import SeoHead from "@/components/SeoHead";
 import { CharteSignatureFlow } from "@/components/charte/CharteSignatureFlow";
 
 /**
- * Tunnel d'inscription prestataire : signature obligatoire de la Charte Qualité
- * juste après création du compte. Même processus et même valeur probatoire que
- * /signer-la-charte (6 articles + sign-charte + PDF de preuve).
+ * Page de signature de la Charte Qualité côté inscription. Elle ne fait plus
+ * partie de l'activation : les anciens emails de confirmation y mènent encore,
+ * donc le prestataire peut toujours la reporter (« signer plus tard »).
+ * Même processus et même valeur probatoire que /signer-la-charte.
  */
 export default function CharteProgressive() {
   const navigate = useNavigate();
@@ -74,7 +75,7 @@ export default function CharteProgressive() {
         noindex
         canonicalUrl="/pro/charte"
       />
-      <CharteSignatureFlow mode="inscription" onSigned={handleSigned} />
+      <CharteSignatureFlow mode="inscription" allowReportLater onSigned={handleSigned} />
     </>
   );
 }

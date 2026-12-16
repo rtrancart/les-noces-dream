@@ -120,8 +120,8 @@ export default function AccepterInvitation() {
           .is("premier_login_le", null);
       }
 
-      toast.success("Compte activé. Place à la signature de la Charte.");
-      navigate("/signer-la-charte", { replace: true });
+      toast.success("Compte activé. Bienvenue dans votre espace.");
+      navigate("/espace-pro?welcome=1", { replace: true });
     } catch (err: any) {
       setFormError(err?.message ?? "Erreur lors de l'activation du compte.");
     } finally {
@@ -221,7 +221,7 @@ export default function AccepterInvitation() {
 
                 <Button type="submit" className="w-full" disabled={submitting}>
                   {submitting ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
-                  Activer mon compte et signer la Charte
+                  Activer mon compte
                 </Button>
               </form>
             </>

@@ -107,7 +107,7 @@ export interface CharteSignatureFlowProps {
   mode: "inscription" | "resignature";
   /** Appelé après signature réussie. Doit gérer la suite (update profile, redirection). */
   onSigned: () => Promise<void> | void;
-  /** Permet ou non au presta de reporter la signature (uniquement en resignature). */
+  /** Permet ou non au presta de reporter la signature. */
   allowReportLater?: boolean;
 }
 
@@ -192,7 +192,7 @@ export function CharteSignatureFlow({ mode, onSigned, allowReportLater = false }
 
   const handleReportLater = () => {
     toast.info("Vous pouvez signer la Charte à tout moment depuis votre espace.");
-    navigate("/espace-pro");
+    navigate(mode === "inscription" ? "/espace-pro?welcome=1" : "/espace-pro");
   };
 
   if (loading) {
