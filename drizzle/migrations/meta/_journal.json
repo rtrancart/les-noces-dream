@@ -309,6 +309,13 @@
       "when": 1797453211002,
       "tag": "0043_compter_options_filtres_visibilite_stable",
       "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1797460456552,
+      "tag": "0044_filtres_categories_et_sous_categories",
+      "breakpoints": true
     }
   ]
 }
