@@ -32,9 +32,15 @@ Contraintes vérifiées :
 
 ## Étape 0 — Seuil de visibilité des filtres
 
-Constante unique `SEUIL_FILTRE_VISIBLE = 5` dans `src/lib/filtresPrestataires.ts`. Un filtre propre à la catégorie n'apparaît (panneau + chips rapides) que si **au moins 5 fiches actives** de la catégorie le renseignent. Une option à 0 reste visible mais grisée.
+Constante unique `SEUIL_FILTRE_VISIBLE = 5` dans `src/lib/filtresPrestataires.ts`, appliquée à trois endroits :
 
-**Conséquence assumée** : aujourd'hui aucune catégorie n'atteint ce seuil (maximum 3 fiches pour Photographes / Vidéastes). Le panneau ne montrera donc que Lieu + rayon, Budget et Note. Les filtres catégorie réapparaîtront automatiquement dès que les fiches seront remplies, sans toucher au code.
+- **Filtres propres à la catégorie** (panneau + chips rapides) : le filtre n'apparaît que si au moins 5 fiches actives de la catégorie le renseignent. Une option à 0 reste visible mais grisée.
+- **Filtres communs Budget et Note** : masqués tant que moins de 5 fiches de la catégorie ont un `prix_depart` (Budget) ou une note (Note).
+- **Tris « Mieux notés » et « Prix croissant »** : masqués dans le même cas. « Pertinence » reste toujours disponible ; « Plus proches » apparaît dès qu'un lieu est choisi.
+
+Le lieu + rayon reste toujours proposé, quel que soit le remplissage.
+
+**Conséquence assumée** : aujourd'hui aucune catégorie n'atteint ce seuil (maximum 3 fiches renseignées pour Photographes / Vidéastes, 13 avec un prix, 0 avec une note). Le panneau ne montrera donc que Lieu + rayon, et le seul tri disponible sera « Pertinence ». Filtres et tris réapparaîtront automatiquement dès que les fiches seront remplies, sans toucher au code.
 
 ## Étape 1 — Base de données (migration `0040_filtres_prestataires.sql`)
 
@@ -50,21 +56,22 @@ Aucune donnée de fiche n'est modifiée.
 
 ## Étape 2 — Page fusionnée `src/pages/PrestatairesListe.tsx`
 
-Ordre des blocs : header → pastille catégorie + lieu (ouvre `LocationPicker`) → chips rapides (bouton « Filtres » avec pastille de compte, puis 3 à 5 chips `filtre_rapide`) → fil d'Ariane + H1 + ligne de confiance → « L'essentiel » replié derrière « En savoir plus » (texte toujours présent dans le HTML) → barre de résultats (un seul chiffre + tri) → cards → encart guide après la 2ᵉ card → « Voir plus » (24 par lot, « X sur Y affichés ») → bloc SEO (liens par région + FAQ `<details>` + JSON-LD FAQPage) → bouton flottant « Carte ».
+Ordre des blocs : header → pastille catégorie + lieu (ouvre `LocationPicker`) → chips rapides (bouton « Filtres » avec pastille de compte, puis 3 à 5 chips `filtre_rapide`) → fil d'Ariane + H1 (**aucune ligne de confiance** sous le H1) → « L'essentiel » replié derrière « En savoir plus » (texte toujours présent dans le HTML) → barre de résultats (un seul chiffre + tri) → cards → « Voir plus » (24 par lot, « X sur Y affichés ») → bloc SEO (liens par région + FAQ `<details>` + JSON-LD FAQPage) → bouton flottant « Carte ». Aucun encart guide n'est inséré dans la liste.
 
 - Tri par défaut inchangé (`score_tri`).
 - État 100 % dans l'URL : `?tri=&budget=&note=&avis=&lieu=&ville=&rayon=&page=` plus un paramètre par champ catégorie (`?style=reportage,editorial&drone=1`). Le bouton retour restaure l'état.
 - Canonical vers `/prestataires/<slug>` sans paramètre + `noindex` dès qu'un filtre est actif.
 - `usePrerenderStatus('ready')` dès le premier lot chargé.
 - JSON-LD ItemList alimenté par une requête légère (slug + nom de toutes les fiches de la catégorie) : le snapshot n'affiche que le premier lot, mais Google continue de découvrir toutes les fiches.
+- **État vide** : si les filtres ne ramènent aucun résultat, un message explicite remplace la grille, avec un bouton « Retirer le dernier filtre » et, si un lieu avec rayon est actif, un bouton « Élargir le rayon » (25 → 50 → 100 → France). Le bloc SEO et la FAQ restent affichés.
 
 ## Étape 3 — Panneau de filtres `src/components/search/PanneauFiltres.tsx`
 
 - Bottom sheet plein écran sur mobile (`vaul`, déjà installé), panneau latéral sur desktop.
 - En haut : croix, titre « Filtres », bouton « Effacer ».
 - Lieu : `LocationPicker` tel quel, inchangé, + rayon 25 / 50 / 100 / France.
-- Budget : fourchettes sur `prix_depart`, en remplacement des boutons €/€€/€€€/€€€€. Les fiches sans prix ne sont exclues que si un budget est choisi.
-- Note des mariés : 4 et +, 4,5 et +, « Avec avis uniquement ».
+- Budget : fourchettes sur `prix_depart`, en remplacement des boutons €/€€/€€€/€€€€. Les fiches sans prix ne sont exclues que si un budget est choisi. Bloc masqué si moins de 5 fiches de la catégorie ont un prix.
+- Note des mariés : 4 et +, 4,5 et +, « Avec avis uniquement ». Bloc masqué si moins de 5 fiches de la catégorie ont une note.
 - Section catégorie : fond `#FAF8F5`, surtitre « SPÉCIFIQUE À LA CATÉGORIE », nom de la catégorie. `booleen` → case ; `liste` et `multi_choix` → chips à choix multiple (OU dans un même champ) ; `nombre` → slider avec minimum ; `texte` et `date` → ignorés. Entre deux champs, logique ET.
 - Pied collant : « Tout effacer » + bouton principal « Voir N [catégorie] », compteur mis à jour en direct.
 - Les filtres du panneau s'appliquent au clic sur ce bouton ; les chips rapides s'appliquent immédiatement.
@@ -95,11 +102,5 @@ Même page, mêmes nouvelles cards et même carte, sans filtres propres à une c
 
 - `src/lib/filtresPrestataires.test.ts` : allers-retours URL ↔ état, logique ET entre champs et OU dans un champ, seuil de visibilité, budget qui n'exclut les fiches sans prix que si un budget est choisi.
 - Contrôle SQL des deux RPC sur la catégorie photographes : résultats, `nb_total`, options à 0 grisées.
-- Playwright mobile : ouvrir une catégorie, poser deux filtres, vérifier l'URL, le retour arrière, le compteur du pied de panneau, « Voir plus », la bascule carte.
+- Playwright mobile : ouvrir une catégorie, poser deux filtres, vérifier l'URL, le retour arrière, le compteur du pied de panneau, « Voir plus », la bascule carte, et l'état vide avec ses deux boutons de sortie.
 - Vérifier le HTML pré-rendu d'une catégorie : texte SEO et FAQ présents.
-
-## Points à trancher pendant la relecture
-
-1. **Seuil de 5 fiches** : à ce niveau, aucun filtre catégorie ne s'affiche aujourd'hui. Faut-il le baisser à 3 ?
-2. **Encart guide après la 2ᵉ card** : quel article lier, et le lien est-il configurable par catégorie ou global ?
-3. **Ligne « X pros vérifiés un à un »** : aucune fiche n'est marquée vérifiée en base. La garde-t-on telle quelle ?
