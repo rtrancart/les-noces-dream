@@ -274,6 +274,13 @@
       "when": 1797424158509,
       "tag": "0038_profiles_mot_de_passe_defini_le",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1797430571413,
+      "tag": "0039_brevo_date_offre_lancement",
+      "breakpoints": true
     }
   ]
 }

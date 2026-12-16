@@ -4189,6 +4189,13 @@ export type Database = {
           taux_reponse: number
         }[]
       }
+      brevo_dates_offre_lancement: {
+        Args: { p_ids: string[] }
+        Returns: {
+          fin_offre_lancement: string
+          prestataire_id: string
+        }[]
+      }
       brevo_sync_prestataire_wake: {
         Args: { p_kind: string; p_prestataire_id: string }
         Returns: undefined
@@ -4234,6 +4241,10 @@ export type Database = {
         Returns: string
       }
       cle_zone_normalisee: { Args: { p_valeur: string }; Returns: string }
+      date_limite_offre_lancement: {
+        Args: { p_invitation: string }
+        Returns: string
+      }
       date_reference_mariage: { Args: { _uid: string }; Returns: string }
       definir_consentement_marketing: {
         Args: { p_consent: boolean }

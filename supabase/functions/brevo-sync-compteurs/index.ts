@@ -18,6 +18,7 @@
 // brevo_sync_log (kind = 'compteurs_sync') sans donnée sensible.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { brevoFetch, BrevoError, BREVO_ERROR_LABELS } from "../_shared/brevo-client.ts";
+import { dateBrevoParis } from "../_shared/brevo-date.ts";
 import { ensureListeDesinscrits } from "../_shared/brevo-opposition.ts";
 
 const corsHeaders = {
@@ -36,20 +37,6 @@ const PAGE_SIZE = 500;
 const BUDGET_MS = 40_000;
 const CALL_OPTIONS = { retries: 1, timeoutMs: 20_000 };
 
-/** Décodage sans vérification : le JWT provient de pg_net (réseau interne). */
-function parseJwtClaims(token: string): Record<string, unknown> | null {
-  const parts = token.split(".");
-  if (parts.length < 2) return null;
-  try {
-    const payload = parts[1]
-      .replaceAll("-", "+")
-      .replaceAll("_", "/")
-      .padEnd(Math.ceil(parts[1].length / 4) * 4, "=");
-    return JSON.parse(atob(payload)) as Record<string, unknown>;
-  } catch {
-    return null;
-  }
-}
 
 function describeError(err: unknown): { motif: string; status: number | null } {
   if (err instanceof BrevoError) {
@@ -106,9 +93,13 @@ Deno.serve(async (req) => {
 
   const auth = req.headers.get("Authorization") ?? "";
   const token = auth.startsWith("Bearer ") ? auth.slice(7) : "";
-  const claims = parseJwtClaims(token);
-  if (token !== serviceRoleKey && claims?.role !== "service_role") {
-    return json({ ok: false, message: "Non autorisé" }, 401);
+  if (token !== serviceRoleKey) {
+    // The gateway verifies the JWT; this empty service-only RPC checks its privileges.
+    const verifier = createClient(supabaseUrl, Deno.env.get("SUPABASE_ANON_KEY") ?? Deno.env.get("SUPABASE_PUBLISHABLE_KEY")!, {
+      global: { headers: { Authorization: auth } },
+    });
+    const { error } = await verifier.rpc("brevo_dates_offre_lancement", { p_ids: [] });
+    if (!token || error) return json({ ok: false, message: "Non autorisé" }, 401);
   }
 
   const admin = createClient(supabaseUrl, serviceRoleKey);
@@ -119,11 +110,17 @@ Deno.serve(async (req) => {
     dry_run?: boolean;
     max_pages?: number;
     verify_prestataire_id?: string;
+    verify_import_id?: number;
   } = {};
   try {
     body = await req.json();
   } catch {
     /* corps vide toléré */
+  }
+
+  if (Number.isInteger(body.verify_import_id) && body.verify_import_id! > 0) {
+    try { return json({ ok: true, processus: await brevoFetch(`/processes/${body.verify_import_id}`, { method: "GET" }, CALL_OPTIONS) }); }
+    catch (err) { return json({ ok: false, ...describeError(err) }, 200); }
   }
 
   // Mode diagnostic : relit un contact chez Brevo pour contrôler les compteurs poussés.
@@ -151,6 +148,7 @@ Deno.serve(async (req) => {
     return json({
       ok: true,
       compteurs_brevo: {
+        FIN_OFFRE_LANCEMENT: a.FIN_OFFRE_LANCEMENT,
         NB_VUES: a.NB_VUES,
         NB_DEMANDES_PRESTA: a.NB_DEMANDES_PRESTA,
         NB_FAVORIS: a.NB_FAVORIS,
@@ -171,8 +169,15 @@ Deno.serve(async (req) => {
   let appelsBrevo = 0;
   let echecs = 0;
   const apercu: unknown[] = [];
+  const processIds: number[] = [];
 
   try {
+    if (!dryRun && offset === 0) {
+      const schema = await brevoFetch<{ attributes?: { name: string; type: string }[] }>("/contacts/attributes", { method: "GET" }, CALL_OPTIONS);
+      const attribut = schema.attributes?.find((a) => a.name === "FIN_OFFRE_LANCEMENT");
+      if (attribut && attribut.type !== "date") throw new Error("FIN_OFFRE_LANCEMENT existe avec un type autre que date");
+      if (!attribut) await brevoFetch("/contacts/attributes/normal/FIN_OFFRE_LANCEMENT", { method: "POST", body: JSON.stringify({ type: "date" }) }, CALL_OPTIONS);
+    }
     while (pages < maxPages) {
       const { data, error } = await admin.rpc("brevo_compteurs_prestataires", {
         p_limit: pageSize,
@@ -188,6 +193,7 @@ Deno.serve(async (req) => {
           offset_final: offset,
           pages,
           contacts,
+          process_ids: processIds,
           appels_brevo: appelsBrevo,
           echecs,
           duree_ms: Date.now() - startedAt,
@@ -195,9 +201,13 @@ Deno.serve(async (req) => {
         });
       }
 
+      const { data: dates, error: datesError } = await admin.rpc("brevo_dates_offre_lancement", { p_ids: lignes.map((l) => l.prestataire_id) });
+      if (datesError) throw new Error(`Lecture dates offre impossible : ${datesError.message}`);
+      const datesParId = new Map((dates ?? []).map((d: { prestataire_id: string; fin_offre_lancement: string | null }) => [d.prestataire_id, dateBrevoParis(d.fin_offre_lancement)]));
       const versPayload = (l: Ligne) => ({
         email: l.email,
         attributes: {
+          FIN_OFFRE_LANCEMENT: datesParId.get(l.prestataire_id) ?? "",
           NB_VUES: l.nb_vues,
           NB_DEMANDES_PRESTA: l.nb_demandes,
           NB_FAVORIS: l.nb_favoris,
@@ -242,6 +252,7 @@ Deno.serve(async (req) => {
               CALL_OPTIONS,
             );
             appelsBrevo++;
+            if (imported?.processId) processIds.push(imported.processId);
             console.log(
               `[brevo-sync-compteurs] lot offset=${offset} liste=${sousLot.nom} taille=${sousLot.lignes.length} processId=${imported?.processId ?? "?"}`,
             );
@@ -311,6 +322,7 @@ Deno.serve(async (req) => {
           relance_offset: offset,
           pages,
           contacts,
+          process_ids: processIds,
           appels_brevo: appelsBrevo,
           echecs,
           duree_ms: Date.now() - startedAt,
@@ -327,6 +339,7 @@ Deno.serve(async (req) => {
       offset_final: offset,
       pages,
       contacts,
+      process_ids: processIds,
       appels_brevo: appelsBrevo,
       echecs,
       duree_ms: Date.now() - startedAt,

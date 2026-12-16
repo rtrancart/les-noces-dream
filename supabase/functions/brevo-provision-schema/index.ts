@@ -34,6 +34,7 @@ const SIMPLE_ATTRIBUTES: Array<{ name: string; type: SimpleType }> = [
   { name: "DATE_EVENT", type: "date" },
   { name: "DERNIERE_CONNEXION", type: "date" },
   { name: "FIN_ESSAI", type: "date" },
+  { name: "FIN_OFFRE_LANCEMENT", type: "date" },
   { name: "DATE_PREMIERE_PUBLI", type: "date" },
   { name: "DATE_ACTIVATION_COMPTE", type: "date" },
   // boolean

@@ -8,6 +8,7 @@
 // seule une empreinte courte (sha-256 tronquée) sert à détecter un changement d'adresse.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { brevoFetch, BrevoError, BREVO_ERROR_LABELS } from "../_shared/brevo-client.ts";
+import { dateBrevoParis } from "../_shared/brevo-date.ts";
 import { estOppose, ensureListeDesinscrits } from "../_shared/brevo-opposition.ts";
 
 const corsHeaders = {
@@ -40,20 +41,6 @@ function describeError(err: unknown): { motif: string; status: number | null; re
   return { motif: err instanceof Error ? err.message : String(err), status: null, retryable: true };
 }
 
-/** Décodage sans vérification : le JWT provient de pg_net (réseau interne). */
-function parseJwtClaims(token: string): Record<string, unknown> | null {
-  const parts = token.split(".");
-  if (parts.length < 2) return null;
-  try {
-    const payload = parts[1]
-      .replaceAll("-", "+")
-      .replaceAll("_", "/")
-      .padEnd(Math.ceil(parts[1].length / 4) * 4, "=");
-    return JSON.parse(atob(payload)) as Record<string, unknown>;
-  } catch {
-    return null;
-  }
-}
 
 async function shortHash(value: string): Promise<string> {
   const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
@@ -148,7 +135,7 @@ export function deriveCycleVie(
   return "churned"; // expire
 }
 
-type Admin = ReturnType<typeof createClient>;
+type Admin = ReturnType<typeof createClient<any>>;
 
 async function syncPrestataire(admin: Admin, prestataireId: string, kind: string) {
   const { data: presta, error } = await admin
@@ -182,6 +169,9 @@ async function syncPrestataire(admin: Admin, prestataireId: string, kind: string
     regionLabel = (label as string | null) ?? null;
   }
 
+  const { data: datesOffre, error: datesError } = await admin.rpc("brevo_dates_offre_lancement", { p_ids: [prestataireId] });
+  if (datesError) throw new Error(`Lecture date offre impossible : ${datesError.message}`);
+  const finOffre = dateBrevoParis(datesOffre?.[0]?.fin_offre_lancement);
   const cycleVie = deriveCycleVie(presta.statut as string, abo);
 
   // Opposition marketing remontée par Brevo : vérité globale à l'adresse email,
@@ -214,6 +204,7 @@ async function syncPrestataire(admin: Admin, prestataireId: string, kind: string
   }
   // Envoyée même vide, pour effacer côté Brevo une date d'activation posée à tort.
   attributes.DATE_ACTIVATION_COMPTE = dateActivation ?? "";
+  attributes.FIN_OFFRE_LANCEMENT = finOffre;
 
 
   // Liste d'audience : technique si opposition, prestataires sinon (échec non bloquant).
@@ -350,9 +341,13 @@ Deno.serve(async (req) => {
 
   const auth = req.headers.get("Authorization") ?? "";
   const token = auth.startsWith("Bearer ") ? auth.slice(7) : "";
-  const claims = parseJwtClaims(token);
-  if (token !== serviceRoleKey && claims?.role !== "service_role") {
-    return json({ ok: false, message: "Non autorisé" }, 401);
+  if (token !== serviceRoleKey) {
+    // The gateway verifies the JWT; this empty service-only RPC checks its privileges.
+    const verifier = createClient(supabaseUrl, Deno.env.get("SUPABASE_ANON_KEY") ?? Deno.env.get("SUPABASE_PUBLISHABLE_KEY")!, {
+      global: { headers: { Authorization: auth } },
+    });
+    const { error } = await verifier.rpc("brevo_dates_offre_lancement", { p_ids: [] });
+    if (!token || error) return json({ ok: false, message: "Non autorisé" }, 401);
   }
 
   const admin = createClient(supabaseUrl, serviceRoleKey);

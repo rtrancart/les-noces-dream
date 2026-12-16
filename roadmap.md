@@ -1,5 +1,9 @@
 # Roadmap — Gabarit de page catégorie SEO/GEO/UX
 
+## Date de l’offre de lancement dans Brevo
+- [x] Centraliser la date limite existante et ajouter FIN_OFFRE_LANCEMENT aux synchronisations.
+- [x] Déployer et vérifier les 14 imports terminés : 3 454 contacts présentés, 3 adresses invalides rejetées (inchangées). Dates relues sur migrés/non-migré et synchronisation individuelle vérifiée ; aucune campagne de relance envoyée.
+
 ## Liens des fiches à valider
 - [x] Lire et modifier le filtre statut depuis l’URL ; cibler « À valider » depuis les alertes et les nouvelles notifications.
 - [x] Vérifier les tests et la navigation admin ; déployer la notification corrigée.
