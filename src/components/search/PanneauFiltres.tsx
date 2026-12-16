@@ -103,6 +103,7 @@ export default function PanneauFiltres({
   categorieFilleId,
   categorieNom,
   comptes,
+  compter,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -113,11 +114,18 @@ export default function PanneauFiltres({
   /** Nom de la catégorie au pluriel, pour « Voir N photographes ». */
   categorieNom: string;
   comptes: OptionCompte[];
+  /**
+   * Calcul du nombre de résultats propre à la page (/recherche garde son
+   * filtrage catégorie + lieu). Par défaut : total renvoyé par la base.
+   */
+  compter?: (brouillon: EtatFiltres) => Promise<number>;
 }) {
   const isMobile = useIsMobile();
   const [brouillon, setBrouillon] = useState<EtatFiltres>(etat);
   const [nbResultats, setNbResultats] = useState<number | null>(null);
   const minuteur = useRef<ReturnType<typeof setTimeout>>();
+  const compterRef = useRef(compter);
+  compterRef.current = compter;
 
   // Le panneau travaille sur une copie : rien n'est appliqué avant le bouton.
   useEffect(() => {
@@ -130,6 +138,14 @@ export default function PanneauFiltres({
     if (!open) return;
     clearTimeout(minuteur.current);
     minuteur.current = setTimeout(async () => {
+      if (compterRef.current) {
+        try {
+          setNbResultats(await compterRef.current(brouillon));
+        } catch {
+          setNbResultats(null);
+        }
+        return;
+      }
       const { data, error } = await supabase.rpc("filtrer_prestataires", {
         p_categorie_mere: categorieMereId,
         p_categorie_fille: categorieFilleId,

@@ -1,5 +1,6 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useCallback } from "react";
 import { useSearchParams } from "react-router-dom";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { Star, SlidersHorizontal, MapPin, X, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -8,7 +9,21 @@ import { Checkbox } from "@/components/ui/checkbox";
 import LocationPicker, { type CitySearchData } from "@/components/LocationPicker";
 import CategoryPicker, { type CategoryOption, getCondensedCategoryNames } from "@/components/CategoryPicker";
 import CartePrestataire, { type PrestataireResultat } from "@/components/search/CartePrestataire";
-import CarteResultats from "@/components/search/CarteResultats";
+import SearchMap from "@/components/search/SearchMap";
+import PanneauFiltres, { champsVisibles, type OptionCompte } from "@/components/search/PanneauFiltres";
+import {
+  FILTRES_INITIAUX,
+  ecrireFiltres,
+  versParametresRpc,
+  type EtatFiltres,
+} from "@/lib/filtresPrestataires";
+import {
+  SANS_FILTRE_CATEGORIE,
+  categorieUniqueSelectionnee,
+  lireFiltresCategorie,
+  nbFiltresCategorie,
+  type FiltresCategorie,
+} from "@/lib/filtresRecherche";
 
 /** Fiche de recherche : colonnes de la card + clés de filtrage local. */
 type PrestataireRecherche = PrestataireResultat & {
@@ -102,6 +117,35 @@ function useSearchData() {
   return { providers, categoryTree, loading };
 }
 
+/* ─── Filtres de catégorie : fiches retenues par la base ─── */
+
+const cleIdsFiltres = (mereId: string | undefined, f: FiltresCategorie) =>
+  ["recherche-ids-filtres", mereId, JSON.stringify(f)] as const;
+
+/**
+ * Identifiants des fiches de la catégorie qui passent les filtres (budget,
+ * note, champs). Le filtrage reste en base ; la page n'en garde que les
+ * fiches déjà retenues par sa catégorie et son lieu.
+ */
+async function chargerIdsFiltres(mereId: string, f: FiltresCategorie): Promise<string[]> {
+  const params = versParametresRpc({ ...FILTRES_INITIAUX, ...f });
+  const ids: string[] = [];
+  for (;;) {
+    const { data, error } = await supabase.rpc("filtrer_prestataires", {
+      p_categorie_mere: mereId,
+      p_categorie_fille: null,
+      p_limite: 100,
+      p_decalage: ids.length,
+      ...params,
+    });
+    if (error) throw error;
+    const lignes = (data ?? []) as { id: string; nb_total: number }[];
+    for (const l of lignes) ids.push(l.id);
+    if (lignes.length === 0 || ids.length >= (lignes[0].nb_total ?? 0)) break;
+  }
+  return ids;
+}
+
 /* ─── Helper: zone matching ──────────────────────────────── */
 
 /**
@@ -173,6 +217,11 @@ export default function Recherche() {
   });
   const [priceFilters, setPriceFilters] = useState<string[]>([]);
   const [ratingFilter, setRatingFilter] = useState(false);
+  const [filtresCat, setFiltresCat] = useState<FiltresCategorie>(() =>
+    lireFiltresCategorie(searchParams),
+  );
+  const [panneauOuvert, setPanneauOuvert] = useState(false);
+  const queryClient = useQueryClient();
   const [citySearch, setCitySearch] = useState<CitySearchData | null>(() => {
     const ville = searchParams.get("ville");
     if (!ville) return null;
@@ -228,6 +277,11 @@ export default function Recherche() {
         );
       }
     }
+
+    const suivants = lireFiltresCategorie(searchParams);
+    setFiltresCat((prev) =>
+      JSON.stringify(prev) === JSON.stringify(suivants) ? prev : suivants,
+    );
   }, [searchParams]);
 
 
@@ -249,32 +303,80 @@ export default function Recherche() {
     return ids;
   }, [categorySlugs, categoryTree]);
 
+  /* Une seule catégorie choisie → ses filtres sont proposés. */
+  const categorieUnique = useMemo(
+    () => categorieUniqueSelectionnee(categoryTree, categorySlugs),
+    [categoryTree, categorySlugs],
+  );
+  const nbFiltresCat = nbFiltresCategorie(filtresCat);
+  const filtresCatActifs = !!categorieUnique && nbFiltresCat > 0;
+
+  // Les filtres d'une catégorie ne valent pas pour une autre sélection.
+  const changerCategories = (slugs: string[]) => {
+    setCategorySlugs(slugs);
+    setFiltresCat(SANS_FILTRE_CATEGORIE);
+    if (categorieUniqueSelectionnee(categoryTree, slugs)) {
+      setPriceFilters([]);
+      setRatingFilter(false);
+    }
+  };
+
+  // Catégorie + lieu : filtrage local historique de /recherche
+  const filtrerBase = useCallback(
+    (zones: string[], ville: CitySearchData | null) => {
+      let result = [...allProviders];
+
+      if (categoryIds.size > 0) {
+        result = result.filter(
+          (p) =>
+            categoryIds.has((p as any).categorie_mere_id) ||
+            categoryIds.has((p as any).categorie_fille_id)
+        );
+      }
+
+      // Location filter: city+radius OR zones
+      if (ville) {
+        result = result
+          .filter((p) => {
+            if (p.latitude == null || p.longitude == null) return false;
+            return haversineDistanceKm(ville.lat, ville.lng, p.latitude, p.longitude) <= ville.radius;
+          })
+          .map((p) => ({
+            ...p,
+            distance_km: haversineDistanceKm(ville.lat, ville.lng, p.latitude!, p.longitude!),
+          }));
+      } else if (zones.length > 0) {
+        const expanded = expandZones(zones, Array.from(zoneIndex.values()));
+        result = result.filter((p) => matchesZones(p, zones, expanded));
+      }
+
+      return result;
+    },
+    [allProviders, categoryIds, zoneIndex],
+  );
+
+  const {
+    data: idsFiltres,
+    isLoading: idsLoading,
+    isError: idsErreur,
+  } = useQuery({
+    queryKey: cleIdsFiltres(categorieUnique?.mereId, filtresCat),
+    enabled: filtresCatActifs,
+    queryFn: () => chargerIdsFiltres(categorieUnique!.mereId, filtresCat),
+  });
+  const filtrageEnCours = filtresCatActifs && idsLoading;
+
   // Filter providers
   const filteredProviders = useMemo(() => {
-    let result = [...allProviders];
+    let result = filtrerBase(locationZones, citySearch);
 
-    // Category filter
-    if (categoryIds.size > 0) {
-      result = result.filter(
-        (p) =>
-          categoryIds.has((p as any).categorie_mere_id) ||
-          categoryIds.has((p as any).categorie_fille_id)
-      );
+    if (categorieUnique) {
+      if (filtresCatActifs) {
+        const retenus = new Set(idsFiltres ?? []);
+        result = result.filter((p) => retenus.has(p.id));
+      }
+      return result;
     }
-
-    // Location filter: city+radius OR zones
-    if (citySearch) {
-      result = result.filter((p) => {
-        const lat = (p as any).latitude;
-        const lng = (p as any).longitude;
-        if (lat == null || lng == null) return false;
-        return haversineDistanceKm(citySearch.lat, citySearch.lng, lat, lng) <= citySearch.radius;
-      });
-    } else if (locationZones.length > 0) {
-      const expanded = expandZones(locationZones, Array.from(zoneIndex.values()));
-      result = result.filter((p) => matchesZones(p, locationZones, expanded));
-    }
-
 
     // Price filter
     if (priceFilters.length > 0) {
@@ -295,32 +397,78 @@ export default function Recherche() {
       result = result.filter((p) => (p.note_moyenne ?? 0) >= 4.5);
     }
 
-    // Distance affichée sur les cards quand une ville est choisie
-    if (citySearch) {
-      result = result.map((p) => ({
-        ...p,
-        distance_km:
-          p.latitude != null && p.longitude != null
-            ? haversineDistanceKm(citySearch.lat, citySearch.lng, p.latitude, p.longitude)
-            : null,
-      }));
-    }
-
     return result;
-  }, [allProviders, categoryIds, locationZones, priceFilters, ratingFilter, citySearch, zoneIndex]);
+  }, [filtrerBase, locationZones, citySearch, categorieUnique, filtresCatActifs, idsFiltres, priceFilters, ratingFilter]);
+
+  /* État présenté au panneau : filtres de catégorie + lieu de la recherche. */
+  const etatPanneau: EtatFiltres = useMemo(
+    () => ({
+      ...FILTRES_INITIAUX,
+      ...filtresCat,
+      zones: citySearch ? [] : locationZones,
+      ville: citySearch,
+    }),
+    [filtresCat, locationZones, citySearch],
+  );
+
+  const { data: comptesBruts } = useQuery({
+    queryKey: [
+      "recherche-options",
+      categorieUnique?.mereId,
+      categorieUnique?.filleId,
+      JSON.stringify(etatPanneau),
+    ],
+    enabled: !!categorieUnique,
+    queryFn: async () => {
+      // Le comptage ne connaît pas le tri : le paramètre serait rejeté.
+      const { p_tri: _tri, ...paramsComptage } = versParametresRpc(etatPanneau);
+      const { data, error } = await supabase.rpc("compter_options_filtres", {
+        p_categorie_mere: categorieUnique!.mereId,
+        p_categorie_fille: categorieUnique!.filleId,
+        ...paramsComptage,
+      });
+      if (error) throw error;
+      return (data ?? []) as OptionCompte[];
+    },
+  });
+  const comptes = useMemo(() => comptesBruts ?? [], [comptesBruts]);
+  const chipsRapides = useMemo(
+    () => champsVisibles(comptes).filter((c) => c.filtre_rapide).slice(0, 5),
+    [comptes],
+  );
+
+  /** Nombre affiché sur le bouton du panneau : même calcul que la liste. */
+  const compterBrouillon = async (b: EtatFiltres): Promise<number> => {
+    const base = filtrerBase(b.ville ? [] : b.zones, b.ville);
+    const f: FiltresCategorie = {
+      budget: b.budget,
+      noteMin: b.noteMin,
+      avecAvis: b.avecAvis,
+      champs: b.champs,
+    };
+    if (!categorieUnique || nbFiltresCategorie(f) === 0) return base.length;
+    const ids = await queryClient.fetchQuery({
+      queryKey: cleIdsFiltres(categorieUnique.mereId, f),
+      queryFn: () => chargerIdsFiltres(categorieUnique.mereId, f),
+    });
+    const retenus = new Set(ids);
+    return base.filter((p) => retenus.has(p.id)).length;
+  };
 
   // Update URL params
   useEffect(() => {
-    const params = new URLSearchParams();
+    const params = ecrireFiltres({
+      ...FILTRES_INITIAUX,
+      ...filtresCat,
+      zones: citySearch ? [] : locationZones,
+      ville: citySearch,
+    });
     if (categorySlugs.length > 0) params.set("categorie", categorySlugs.join(","));
-    if (citySearch) {
-      params.set("ville", `${citySearch.lat},${citySearch.lng},${citySearch.radius},${encodeURIComponent(citySearch.label)}`);
-    } else if (locationZones.length > 0) {
-      params.set("lieu", locationZones.join(","));
-    }
     setSearchParams(params, { replace: true });
+  }, [categorySlugs, locationZones, citySearch, filtresCat]);
 
-    // Track search event
+  // Track search event
+  useEffect(() => {
     if (categorySlugs.length > 0 || locationZones.length > 0 || citySearch) {
       const search_term = citySearch?.label
         ? citySearch.label.toLowerCase().replace(/\s+/g, "-")
@@ -370,24 +518,6 @@ export default function Recherche() {
   const firstFour = showMap && !isMobile ? filteredProviders.slice(0, 4) : [];
   const remaining = showMap && !isMobile ? filteredProviders.slice(4) : filteredProviders;
 
-  /* Paramètres partagés de la vue carte (desktop et mobile). */
-  const nbFiltresRecherche = priceFilters.length + (ratingFilter ? 1 : 0);
-  const lieuLabelCarte = citySearch
-    ? `${citySearch.label} — ${citySearch.radius} km`
-    : seoParts.locLabel === "France"
-      ? null
-      : seoParts.locLabel;
-  const rechercherDansZone = (centre: { lat: number; lng: number }) => {
-    setCitySearch({
-      lat: centre.lat,
-      lng: centre.lng,
-      radius: citySearch?.radius ?? 50,
-      label: "Zone affichée",
-    });
-    setLocationZones([]);
-  };
-  const ouvrirFiltres = () => window.scrollTo({ top: 0, behavior: "smooth" });
-
   if (loading) {
     return (
       <div className="min-h-[60vh] flex items-center justify-center">
@@ -420,7 +550,7 @@ export default function Recherche() {
                     <CategoryPicker
                       categories={categoryTree}
                       value={categorySlugs}
-                      onChange={setCategorySlugs}
+                      onChange={changerCategories}
                       placeholder="Tous les prestataires"
                     />
                   </div>
@@ -450,6 +580,70 @@ export default function Recherche() {
 
             {/* Filter pills */}
             <div className="flex items-center gap-3 overflow-x-auto pb-2 scrollbar-hide">
+              {categorieUnique ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setPanneauOuvert(true)}
+                    className={`flex-shrink-0 px-4 md:px-5 py-2.5 border rounded-full transition-all font-sans text-sm flex items-center gap-2 ${
+                      nbFiltresCat > 0
+                        ? "border-primary bg-primary/10 text-primary"
+                        : "border-border hover:border-muted-foreground"
+                    }`}
+                  >
+                    <SlidersHorizontal size={16} />
+                    <span>Filtres</span>
+                    {nbFiltresCat > 0 && (
+                      <span className="ml-1 px-1.5 py-0.5 bg-primary text-primary-foreground rounded-full text-xs font-semibold">
+                        {nbFiltresCat}
+                      </span>
+                    )}
+                  </button>
+                  {chipsRapides.map((chip) => {
+                    const valeur = filtresCat.champs[chip.cle];
+                    const actif =
+                      chip.type_champ === "booleen"
+                        ? valeur === true
+                        : Array.isArray(valeur) && valeur.length > 0;
+                    return (
+                      <button
+                        key={chip.cle}
+                        type="button"
+                        aria-pressed={actif}
+                        onClick={() => {
+                          if (chip.type_champ !== "booleen") {
+                            setPanneauOuvert(true);
+                            return;
+                          }
+                          const champs = { ...filtresCat.champs };
+                          if (actif) delete champs[chip.cle];
+                          else champs[chip.cle] = true;
+                          setFiltresCat({ ...filtresCat, champs });
+                          trackEvent("quick_filter_toggle", { nb_filtres: nbFiltresCategorie({ ...filtresCat, champs }) });
+                        }}
+                        className={`flex-shrink-0 px-5 py-2.5 border rounded-full transition-all font-sans text-sm ${
+                          actif
+                            ? "border-primary bg-primary/10 text-primary"
+                            : "border-border text-foreground hover:border-muted-foreground"
+                        }`}
+                      >
+                        {chip.label}
+                      </button>
+                    );
+                  })}
+                  {nbFiltresCat > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setFiltresCat(SANS_FILTRE_CATEGORIE)}
+                      className="flex-shrink-0 flex items-center gap-1 px-2 py-2.5 font-sans text-sm text-muted-foreground hover:text-foreground"
+                    >
+                      <X size={14} />
+                      Tout effacer
+                    </button>
+                  )}
+                </>
+              ) : (
+                <>
               <Popover>
                 <PopoverTrigger asChild>
                   <button
@@ -544,6 +738,8 @@ export default function Recherche() {
                 <Star size={14} className={ratingFilter ? "fill-primary" : ""} />
                 <span>Excellente note</span>
               </button>
+                </>
+              )}
             </div>
           </div>
         </div>
@@ -552,7 +748,17 @@ export default function Recherche() {
       {/* Results */}
       <div className="px-3 md:px-6 py-6 md:py-8">
         <div className="max-w-[2000px] mx-auto">
-          {filteredProviders.length > 0 ? (
+          {filtrageEnCours ? (
+            <div className="flex min-h-[40vh] items-center justify-center">
+              <div className="w-8 h-8 border-2 border-primary border-t-transparent rounded-full animate-spin" />
+            </div>
+          ) : filtresCatActifs && idsErreur ? (
+            <div className="text-center py-16">
+              <h3 className="font-serif text-2xl text-foreground mb-2">Les filtres n'ont pas pu être appliqués</h3>
+              <p className="font-sans text-muted-foreground mb-6">Réessayez dans un instant ou retirez les filtres.</p>
+              <Button onClick={() => setFiltresCat(SANS_FILTRE_CATEGORIE)}>Retirer les filtres</Button>
+            </div>
+          ) : filteredProviders.length > 0 ? (
             <>
               <h1 className="font-serif text-2xl md:text-3xl text-foreground mb-2">
                 {dynamicTitle}
@@ -574,18 +780,8 @@ export default function Recherche() {
                       />
                     ))}
                   </div>
-                  <div className="hidden md:block sticky top-[200px] h-[calc(100vh-220px)] overflow-hidden rounded-xl border border-border">
-                    <CarteResultats
-                      prestataires={filteredProviders}
-                      selectionId={hoveredProvider}
-                      onSelection={setHoveredProvider}
-                      onRechercherZone={rechercherDansZone}
-                      categorieNom={seoParts.catPart}
-                      lieuLabel={lieuLabelCarte}
-                      nbFiltres={nbFiltresRecherche}
-                      onOuvrirFiltres={ouvrirFiltres}
-                      onRetour={() => setShowMap(false)}
-                    />
+                  <div className="hidden md:block sticky top-[200px] h-[calc(100vh-220px)]">
+                    <SearchMap providers={filteredProviders as any} hoveredId={hoveredProvider} onHover={setHoveredProvider} />
                   </div>
                 </div>
               )}
@@ -617,6 +813,7 @@ export default function Recherche() {
                   setCitySearch(null);
                   setPriceFilters([]);
                   setRatingFilter(false);
+                  setFiltresCat(SANS_FILTRE_CATEGORIE);
                 }}
               >
                 Réinitialiser les filtres
@@ -649,21 +846,36 @@ export default function Recherche() {
                 <X size={24} />
               </button>
             </div>
-            <div className="flex-1">
-              <CarteResultats
-                prestataires={filteredProviders}
-                selectionId={hoveredProvider}
-                onSelection={setHoveredProvider}
-                onRechercherZone={rechercherDansZone}
-                categorieNom={seoParts.catPart}
-                lieuLabel={lieuLabelCarte}
-                nbFiltres={nbFiltresRecherche}
-                onOuvrirFiltres={ouvrirFiltres}
-                onRetour={() => setShowMobileMap(false)}
-              />
+            <div className="flex-1 p-4">
+              <SearchMap providers={filteredProviders as any} hoveredId={null} onHover={() => {}} />
             </div>
           </div>
         </>
+      )}
+
+      {categorieUnique && (
+        <PanneauFiltres
+          open={panneauOuvert}
+          onOpenChange={setPanneauOuvert}
+          etat={etatPanneau}
+          onAppliquer={(prochain) => {
+            const suivants: FiltresCategorie = {
+              budget: prochain.budget,
+              noteMin: prochain.noteMin,
+              avecAvis: prochain.avecAvis,
+              champs: prochain.champs,
+            };
+            setFiltresCat(suivants);
+            setCitySearch(prochain.ville);
+            setLocationZones(prochain.ville ? [] : prochain.zones);
+            trackEvent("filter_apply", { nb_filtres: nbFiltresCategorie(suivants) });
+          }}
+          categorieMereId={categorieUnique.mereId}
+          categorieFilleId={categorieUnique.filleId}
+          categorieNom={categorieUnique.nom.toLocaleLowerCase("fr-FR")}
+          comptes={comptes}
+          compter={compterBrouillon}
+        />
       )}
     </div>
   );
