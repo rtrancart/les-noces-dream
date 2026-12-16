@@ -18,6 +18,7 @@ import { format } from "date-fns";
 import { fr } from "date-fns/locale";
 import { Plus, Pencil, Trash2, Upload, X, CalendarIcon, ExternalLink, Search } from "lucide-react";
 import { cn } from "@/lib/utils";
+import EditeurArticle from "@/components/admin/EditeurArticle";
 import { REGIONS } from "@/lib/regions";
 import type { Database } from "@/integrations/supabase/types";
 
@@ -415,13 +416,11 @@ export default function Articles() {
               <Textarea value={form.extrait} onChange={(e) => setForm({ ...form, extrait: e.target.value })} rows={3} />
             </div>
             <div className="space-y-1.5">
-              <Label className="font-sans text-xs uppercase tracking-wider text-muted-foreground">Contenu (Markdown)</Label>
-              <Textarea
+              <Label className="font-sans text-xs uppercase tracking-wider text-muted-foreground">Contenu</Label>
+              <EditeurArticle
                 value={form.contenu}
-                onChange={(e) => setForm({ ...form, contenu: e.target.value })}
-                rows={16}
-                className="font-mono text-xs"
-                placeholder="## Titre de section&#10;&#10;Paragraphe avec **gras** et *italique*.&#10;&#10;> Citation à mettre en avant&#10;&#10;- Élément de liste&#10;- Autre élément"
+                onChange={(contenu) => setForm((f) => ({ ...f, contenu }))}
+                placeholder="Rédigez votre article…"
               />
             </div>
           </section>

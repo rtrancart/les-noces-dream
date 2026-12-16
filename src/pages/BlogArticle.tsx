@@ -3,7 +3,11 @@ import { Link, useParams } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ArticleTile } from "@/components/blog/ArticleTile";
-import { parseMarkdown, renderInlineHtml } from "@/lib/markdown";
+import { OPTIONS_MARKDOWN_ARTICLE, parseMarkdown, renderInlineHtmlAvecLiens } from "@/lib/markdown";
+
+const CLASSE_LIEN_ARTICLE =
+  "text-bleu-abysse underline decoration-or-riche underline-offset-4 transition-colors hover:text-or-riche";
+const renderInlineHtml = (texte: string) => renderInlineHtmlAvecLiens(texte, CLASSE_LIEN_ARTICLE);
 import SeoHead from "@/components/SeoHead";
 import JsonLd from "@/components/JsonLd";
 import { buildArticleJsonLd, buildBreadcrumbJsonLd } from "@/lib/jsonld";
@@ -78,7 +82,7 @@ export default function BlogArticle() {
 
   const blocks = useMemo(() => {
     if (!article?.contenu) return [];
-    return parseMarkdown(article.contenu);
+    return parseMarkdown(article.contenu, OPTIONS_MARKDOWN_ARTICLE);
   }, [article?.contenu]);
 
   const slugify = (s: string) =>
@@ -271,6 +275,21 @@ export default function BlogArticle() {
                     </ul>
                   );
                 }
+                if (b.type === "ol") {
+                  return (
+                    <ol key={i} start={b.debut} className="list-none p-0 my-6 flex flex-col gap-3">
+                      {b.items.map((it, j) => (
+                        <li
+                          key={j}
+                          className="font-serif text-lg leading-[1.7] grid grid-cols-[28px_1fr] gap-3"
+                        >
+                          <span className="text-or-riche tabular-nums">{b.debut + j}.</span>
+                          <span dangerouslySetInnerHTML={{ __html: renderInlineHtml(it) }} />
+                        </li>
+                      ))}
+                    </ol>
+                  );
+                }
                 if (b.type === "hr") {
                   return <hr key={i} className="my-12 border-border" />;
                 }
@@ -284,7 +303,7 @@ export default function BlogArticle() {
                   );
                 }
                 // Paragraphe : drop cap sur le tout premier
-                if (i === firstParaIdx && firstPara) {
+                if (i === firstParaIdx && firstPara && !firstPara.startsWith("[")) {
                   return (
                     <p key={i} className="font-serif font-normal text-xl leading-[1.75] m-0">
                       <span className="font-serif text-7xl md:text-[84px] font-normal text-terracotta float-left leading-[0.85] pr-4 pt-2">
