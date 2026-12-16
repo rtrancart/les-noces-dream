@@ -1,5 +1,6 @@
 // notify-nouvelle-soumission — Notifie les admins d'une nouvelle fiche prestataire soumise.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { lienFichesAValider } from "./lien.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -47,7 +48,7 @@ Deno.serve(async (req) => {
       .select("id, email")
       .in("id", adminIds);
 
-    const lienBackOffice = `${siteUrl}/admin/prestataires`;
+    const lienBackOffice = lienFichesAValider(siteUrl);
     const categorie = (presta as any).categories?.nom ?? "";
 
     // Send to each admin

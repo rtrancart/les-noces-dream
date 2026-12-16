@@ -178,7 +178,7 @@ export default function Dashboard() {
               <AlertCircle className="h-5 w-5 text-primary shrink-0" />
               <div className="flex flex-wrap gap-x-6 gap-y-1 font-sans text-sm">
                 {stats.prestatairesEnAttente > 0 && (
-                  <button onClick={() => navigate("/admin/prestataires")} className="text-foreground hover:text-primary transition-colors">
+                  <button onClick={() => navigate("/admin/prestataires?statut=en_attente")} className="text-foreground hover:text-primary transition-colors">
                     <strong>{stats.prestatairesEnAttente}</strong> prestataire{stats.prestatairesEnAttente > 1 ? "s" : ""} en attente de validation
                   </button>
                 )}
@@ -299,7 +299,7 @@ export default function Dashboard() {
           <CardHeader className="pb-3">
             <div className="flex items-center justify-between">
               <CardTitle className="font-serif text-base font-semibold">Prestataires en attente de validation</CardTitle>
-              <Button variant="ghost" size="sm" className="font-sans text-xs text-muted-foreground gap-1" onClick={() => navigate("/admin/prestataires")}>
+              <Button variant="ghost" size="sm" className="font-sans text-xs text-muted-foreground gap-1" onClick={() => navigate("/admin/prestataires?statut=en_attente")}>
                 Voir tout <ArrowRight className="h-3 w-3" />
               </Button>
             </div>

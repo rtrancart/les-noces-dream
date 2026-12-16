@@ -1,5 +1,9 @@
 # Roadmap — Gabarit de page catégorie SEO/GEO/UX
 
+## Liens des fiches à valider
+- [x] Lire et modifier le filtre statut depuis l’URL ; cibler « À valider » depuis les alertes et les nouvelles notifications.
+- [x] Vérifier les tests et la navigation admin ; déployer la notification corrigée.
+
 ## Images sans recadrage serveur (10 décembre)
 - [x] Ajouter resize=contain à tous les presets et full (2000 px, qualité 85) à la lightbox, sans changement CSS.
 - [x] Vérifier les tests, tous les appels, les dimensions reçues et la lightbox d'Anjou Saveurs (ordinateur et mobile).

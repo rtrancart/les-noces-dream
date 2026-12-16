@@ -1,4 +1,6 @@
 import { useEffect, useState, useRef, useMemo, ReactNode } from "react";
+import { useSearchParams } from "react-router-dom";
+import { lireFiltreStatut, paramsFiltreStatut } from "@/lib/filtreStatutPrestataires";
 import { enregistrerDimensionsPhotos, lireDimensionsImage } from "@/lib/photoPrestataire";
 import LocationPicker, { type CitySearchData } from "@/components/LocationPicker";
 import RaisonSocialeField from "@/components/prestataire/RaisonSocialeField";
@@ -325,7 +327,11 @@ export default function Prestataires() {
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [page, setPage] = useState(0);
   const [serverTotal, setServerTotal] = useState(0);
-  const [filterStatut, setFilterStatut] = useState<string>("tous");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const filterStatut = lireFiltreStatut(searchParams, Object.keys(statutLabels));
+  const setFilterStatut = (statut: string) => {
+    setSearchParams((previous) => paramsFiltreStatut(previous, statut), { replace: true });
+  };
   const [filterCategorie, setFilterCategorie] = useState<string>("toutes");
   const [filterSousSeuil, setFilterSousSeuil] = useState<boolean>(false);
   const [locationZones, setLocationZones] = useState<string[]>([]);
