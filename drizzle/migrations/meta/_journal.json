@@ -323,6 +323,13 @@
       "when": 1797500533060,
       "tag": "0045_prerender_version_5_blog_complements",
       "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1797504718959,
+      "tag": "0046_prerender_version_6_sans_citation_finale",
+      "breakpoints": true
     }
   ]
 }

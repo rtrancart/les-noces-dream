@@ -155,9 +155,6 @@ export default function BlogArticle() {
   const firstParaIdx = blocks.findIndex((b) => b.type === "p");
   const firstPara = firstParaIdx >= 0 ? (blocks[firstParaIdx] as { text: string }).text : null;
 
-  // Premier blockquote du contenu pour la pull-quote (sinon fallback)
-  const firstQuote = blocks.find((b) => b.type === "quote") as { text: string } | undefined;
-
   return (
     <div className="bg-[#FBF8F3] min-h-screen text-bleu-abysse">
       <SeoHead
@@ -343,18 +340,6 @@ export default function BlogArticle() {
                   />
                 );
               })}
-
-              {/* Pull quote (sur citation extraite ou extrait) */}
-              {(firstQuote || article.extrait) && (
-                <blockquote className="my-16 px-12 border-l border-terracotta">
-                  <div className="font-serif italic text-2xl md:text-[26px] leading-[1.35] tracking-tight">
-                    « {firstQuote?.text ?? article.extrait?.slice(0, 140)} »
-                  </div>
-                  <div className="mt-5 text-[10px] tracking-[0.3em] uppercase text-gris-cachemire">
-                    {authorName(article.auteur)}
-                  </div>
-                </blockquote>
-              )}
 
               {/* Signature fin */}
               <div className="mt-24 pt-10 border-t border-border text-center">
