@@ -6,6 +6,11 @@
       "permanent": true
     },
     {
+      "source": "/blog/et-si-on-recevait-une-bonne-nouvelle",
+      "destination": "/blog/faire-part-mariage",
+      "permanent": true
+    },
+    {
       "source": "/prestataire-profil/1211-:oldslug*",
       "destination": "/prestataire/dcs-evenementiel",
       "permanent": true
