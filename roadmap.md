@@ -1,5 +1,5 @@
-# Correction des filtres spécifiques
+# Blog : FAQ et sélection de prestataires
 
-- [x] Inclure les questions des sous-catégories et dédupliquer les options.
-- [x] Vérifier les règles en base et conserver les tests.
-- [x] Vérifier Traiteur sur les deux pages, ordinateur et mobile.
+- [x] Afficher la FAQ et son balisage, puis le carrousel de prestataires liés publics.
+- [x] Vérifier les articles avec et sans données sur ordinateur et mobile.
+- [x] Préparer le renouvellement du pré-rendu et enregistrer les changements.

@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { ArticleFaq, ArticlePrestataires, type ArticleFaqItem, type ArticlePrestataire } from "@/components/blog/ArticleComplements";
 import { Link, useParams } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -10,7 +12,7 @@ const CLASSE_LIEN_ARTICLE =
 const renderInlineHtml = (texte: string) => renderInlineHtmlAvecLiens(texte, CLASSE_LIEN_ARTICLE);
 import SeoHead from "@/components/SeoHead";
 import JsonLd from "@/components/JsonLd";
-import { buildArticleJsonLd, buildBreadcrumbJsonLd } from "@/lib/jsonld";
+import { buildArticleJsonLd, buildBreadcrumbJsonLd, buildFaqPageJsonLd } from "@/lib/jsonld";
 import { getImageUrl } from "@/lib/images";
 
 
@@ -26,6 +28,8 @@ interface Article {
   meta_description: string | null;
   meta_title: string | null;
   tags: string[] | null;
+  faq?: ArticleFaqItem[] | null;
+  prestataires_lies?: string[] | null;
   auteur?: { prenom: string | null; nom: string | null; avatar_url: string | null } | null;
 }
 
@@ -39,7 +43,24 @@ export default function BlogArticle() {
   const [related, setRelated] = useState<Article[]>([]);
   const [loading, setLoading] = useState(true);
 
-  usePrerenderStatus(loading ? "loading" : article ? "ready" : "error");
+  const idsPrestataires = article?.prestataires_lies ?? [];
+  const { data: prestataires = [], isFetching: loadingPrestataires, isError: erreurPrestataires } = useQuery({
+    queryKey: ["article-prestataires", article?.id, idsPrestataires],
+    enabled: !loading && idsPrestataires.length > 0,
+    queryFn: async () => {
+      const { data, error } = await supabase.from("prestataires_public")
+        .select("id, slug, nom_commercial, ville, region, photo_principale_url, note_moyenne, nombre_avis, prix_depart, est_premium, est_verifie")
+        .in("id", idsPrestataires)
+        .eq("statut", "actif");
+      if (error) throw error;
+      // Keep the editorial order; private, archived or removed providers never become cards.
+      const byId = new Map((data ?? []).map((p) => [p.id, p]));
+      return [...new Set(idsPrestataires)].map((id) => byId.get(id)).filter((p) => p?.slug && p?.nom_commercial) as ArticlePrestataire[];
+    },
+  });
+  const faq = useMemo(() => (article?.faq ?? []).filter((item) => item.question?.trim() && item.reponse?.trim()), [article?.faq]);
+
+  usePrerenderStatus(loading || loadingPrestataires ? "loading" : !article || erreurPrestataires ? "error" : "ready");
 
   useEffect(() => {
     async function load() {
@@ -49,7 +70,7 @@ export default function BlogArticle() {
       const { data } = await supabase
         .from("articles_blog")
         .select(
-          "id, slug, titre, extrait, contenu, categorie_blog, image_couverture_url, publie_le, meta_description, meta_title, tags, auteur:profiles(prenom, nom, avatar_url)"
+          "id, slug, titre, extrait, contenu, categorie_blog, image_couverture_url, publie_le, meta_description, meta_title, tags, faq, prestataires_lies, auteur:profiles(prenom, nom, avatar_url)"
         )
         .eq("slug", slug)
         .eq("est_publie", true)
@@ -165,6 +186,7 @@ export default function BlogArticle() {
             { name: "Le Journal", url: "/blog" },
             { name: article.titre, url: `/blog/${article.slug}` },
           ]),
+          ...(faq.length ? [buildFaqPageJsonLd(faq)] : []),
         ]}
       />
 
@@ -343,6 +365,7 @@ export default function BlogArticle() {
               </div>
             </>
           )}
+          <ArticleFaq faq={faq} />
         </article>
 
         {/* Sidebar sticky */}
@@ -425,6 +448,10 @@ export default function BlogArticle() {
           </div>
         </aside>
       </div>
+
+      {loadingPrestataires && <div className="mx-auto max-w-[1280px] px-6 py-12 md:px-20" role="status">Chargement de la sélection…</div>}
+      {erreurPrestataires && <p role="status" className="px-6 py-12 text-center text-gris-cachemire">La sélection de prestataires est momentanément indisponible.</p>}
+      {!loadingPrestataires && !erreurPrestataires && <ArticlePrestataires prestataires={prestataires} />}
 
       {/* À lire ensuite */}
       {related.length > 0 && (

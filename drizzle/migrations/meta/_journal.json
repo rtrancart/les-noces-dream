@@ -316,6 +316,13 @@
       "when": 1797460456552,
       "tag": "0044_filtres_categories_et_sous_categories",
       "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1797500533060,
+      "tag": "0045_prerender_version_5_blog_complements",
+      "breakpoints": true
     }
   ]
 }
